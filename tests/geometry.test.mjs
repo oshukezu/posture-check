@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn } from '../app/js/geometry.js';
+import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn, bodySway, stickFigure, handsOnHips, defaultPoints } from '../app/js/geometry.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 
 test('受檢者左肩較高為正值', () => {
   near(tilt({ x: 100, y: 200 }, { x: 200, y: 100 }), 45);
   near(tilt({ x: 100, y: 100 }, { x: 200, y: 200 }), -45);
-  const p = { earR: { x: 0, y: 10 }, earL: { x: 100, y: 0 }, shoulderR: { x: 0, y: 0 }, shoulderL: { x: 100, y: 10 }, hipR: { x: 0, y: 0 }, hipL: { x: 100, y: 0 } };
-  assert.deepEqual(metrics('front', p).map((m) => m.direction), ['右側較高', '水平', '向右側傾']);
+  const p = { earR: { x: 0, y: 10 }, earL: { x: 100, y: 0 }, shoulderR: { x: 0, y: 0 }, shoulderL: { x: 100, y: 10 }, hipR: { x: 0, y: 80 }, hipL: { x: 100, y: 80 } };
+  assert.deepEqual(metrics('front', p).map((m) => m.direction), ['右側較高', '水平', '向右側傾', '垂直']);
 });
 test('前傾方向不受面向左右影響', () => {
   near(lean({ x: 100, y: 200 }, { x: 200, y: 100 }, 1), 45);
@@ -57,4 +57,38 @@ test('身體方向', () => {
   assert.equal(bodyTurn('front', body(180)).back, true);
   for (const a of [90, -90, 100, 75]) assert.equal(bodyTurn('side', body(a)).ok, true);
   near(bodyTurn('side', body(45)).deg, 45);
+});
+test('正面側傾：畫面右側為受檢者左側', () => {
+  const p = (dx) => ({ earR: { x: 40, y: 0 }, earL: { x: 60, y: 0 }, shoulderR: { x: 30 + dx, y: 20 }, shoulderL: { x: 70 + dx, y: 20 }, hipR: { x: 40, y: 60 }, hipL: { x: 60, y: 60 } });
+  const trunk = (dx) => metrics('front', p(dx)).find((m) => m.key === 'trunkSide');
+  assert.deepEqual([trunk(40).value, trunk(40).direction], [45, '向左側傾']);
+  assert.equal(trunk(-10).direction, '向右側傾');
+  const feet = { x: 50, y: 120 };
+  assert.equal(bodySway(p(0), feet).ok, true);
+  assert.equal(bodySway(p(10), feet).ok, false);
+  assert.ok(bodySway(p(10), feet).deg > 0 && bodySway(p(-10), feet).deg < 0);
+});
+test('火柴人：髖部未確認或關節看不清楚時為推測', () => {
+  const at = (x, y, sure = true) => ({ x, y, sure });
+  const p = { earR: at(40, 0), earL: at(60, 0), shoulderR: at(30, 20), shoulderL: at(70, 20), hipR: at(40, 60), hipL: at(60, 60) };
+  const limbs = { elbowR: at(25, 40), wristR: at(25, 60, false), elbowL: at(75, 40), wristL: at(75, 60), kneeR: at(40, 90), ankleR: at(40, 120), kneeL: at(60, 90), ankleL: at(60, 120) };
+  const sure = (a, b, o) => stickFigure('front', p, limbs, o).lines.find(([s, e]) => s === a && e === b)[2];
+  assert.equal(stickFigure('front', p, limbs).lines.length, 12);
+  assert.equal(sure(p.hipR, p.hipL), false);
+  assert.equal(sure(p.hipR, p.hipL, { hipChecked: true }), true);
+  assert.equal(sure(p.shoulderR, limbs.elbowR), true);
+  assert.equal(sure(limbs.elbowR, limbs.wristR), false);
+});
+test('火柴人：側面的腿沿用人工標點', () => {
+  const p = { ear: { x: 0, y: 0 }, shoulder: { x: 0, y: 20 }, hip: { x: 0, y: 60 }, knee: { x: 9, y: 90 } };
+  const { lines } = stickFigure('side', p, { knee: { x: 1, y: 90, sure: true }, ankle: { x: 1, y: 120, sure: true } });
+  assert.ok(lines.some(([, e]) => e.x === 9) && !lines.some(([, e]) => e.x === 1 && e.y === 90));
+});
+test('骨盆定位：只量雙手連線，並辨識雙手垂放', () => {
+  const p = defaultPoints('pelvis', 1000, 2000);
+  assert.deepEqual(metrics('pelvis', p).map((m) => m.key), ['crest']);
+  assert.equal(handsOnHips(p), true);
+  assert.equal(metrics('pelvis', { ...p, handL: { ...p.handL, y: p.handL.y - 30 } })[0].direction, '左側較高');
+  assert.equal(handsOnHips({ ...p, handR: { ...p.handR, y: p.hipR.y + 200 } }), false);
+  assert.ok(autoMask('pelvis', p).r > 0);
 });

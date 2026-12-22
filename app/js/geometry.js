@@ -9,6 +9,8 @@ export const POINTS = {
     ['shoulderR', '右肩峰'], ['shoulderL', '左肩峰'],
     ['hipR', '右髖'], ['hipL', '左髖'],
   ],
+  // 手叉腰加拍：只量骨盆。耳、肩、髖仍存在 points 中供遮蔽與檢查使用，但不顯示為標點
+  pelvis: [['handR', '右髂嵴（虎口）'], ['handL', '左髂嵴（虎口）']],
   side: [['ear', '耳垂'], ['shoulder', '肩峰'], ['hip', '髖關節'], ['c7', 'C7'], ['knee', '膝'], ['ankle', '踝'], ['toe', '足尖']],
 };
 
@@ -19,6 +21,7 @@ export function defaultPoints(view, w, h) {
   // 以高度推算橫向距離，橫式照片才不會把點拉得過開
   const k = Math.min(1, (h * 0.56) / w);
   const c = (dx, y) => p(0.5 + dx * k, y);
+  if (view === 'pelvis') return { ...defaultPoints('front', w, h), handR: c(-0.13, 0.45), handL: c(0.13, 0.45) };
   return view === 'front'
     ? { earR: c(-0.07, 0.17), earL: c(0.07, 0.17), shoulderR: c(-0.17, 0.28), shoulderL: c(0.17, 0.28), hipR: c(-0.1, 0.52), hipL: c(0.1, 0.52) }
     : { ear: c(0, 0.17), shoulder: c(0, 0.29), hip: c(0, 0.52) };
@@ -55,8 +58,56 @@ export const TURN_LIMIT = 20;
 export function bodyTurn(view, { shoulderL, shoulderR, hipL, hipR }) {
   const dx = shoulderL.x - shoulderR.x + hipL.x - hipR.x, dz = shoulderL.z - shoulderR.z + hipL.z - hipR.z;
   const a = deg(Math.atan2(Math.abs(dz), Math.abs(dx))); // 0＝正對，90＝正側
-  const off = view === 'front' ? a : 90 - a, back = view === 'front' && dx < 0 && a < 70;
+  const off = view !== 'side' ? a : 90 - a, back = view !== 'side' && dx < 0 && a < 70;
   return { deg: off, back, ok: !back && off <= TURN_LIMIT };
+}
+
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+/** 正面站姿：雙踝中點→雙肩中點偏離鉛錘線超過此角度就提醒。這是提示用的門檻，不是臨床標準。 */
+export const SWAY_LIMIT = 3;
+/** 正面全身側傾；正值代表偏向受檢者左側。feet 為雙踝中點。 */
+export function bodySway(p, feet) {
+  const v = lean(feet, mid(p.shoulderR, p.shoulderL), 1);
+  return { deg: v, ok: Math.abs(v) <= SWAY_LIMIT };
+}
+
+/** 雙手高度是否像叉腰：垂放時手會低於髖關節。只能排除明顯錯誤，無法確認是否真的貼住髂嵴。 */
+export function handsOnHips(p) {
+  const hip = (p.hipR.y + p.hipL.y) / 2, torso = hip - (p.shoulderR.y + p.shoulderL.y) / 2;
+  return [p.handR, p.handL].every((h) => h.y < hip + torso * 0.05 && h.y > hip - torso * 0.6);
+}
+
+/**
+ * 火柴人的線段 [起點, 終點, 是否確定] 與頭部圓形。軀幹沿用標點，四肢取自 AI 的 limbs。
+ * hipChecked：髖部是否經人員移動過；衣服蓋住時 AI 仍可能給高信心值，所以未移動前一律視為推測。
+ */
+export function stickFigure(view, p, limbs, { uncertain = [], hipChecked = false } = {}) {
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const sure = (k) => !uncertain.includes(k), hipSure = (k) => hipChecked && sure(k);
+  const lines = [];
+  const chain = (from, ok, keys) => {
+    for (const k of keys) {
+      const q = p[k] ? { ...p[k], sure: sure(k) } : limbs[k];
+      if (!q) return;
+      lines.push([from, q, ok && q.sure]);
+      from = q; ok = q.sure;
+    }
+  };
+  if (view === 'side') {
+    chain(p.shoulder, sure('shoulder'), ['elbow', 'wrist']);
+    lines.push([p.ear, p.shoulder, sure('ear') && sure('shoulder')], [p.shoulder, p.hip, sure('shoulder') && hipSure('hip')]);
+    chain(p.hip, hipSure('hip'), ['knee', 'ankle']);
+    return { lines, head: { ...p.ear, r: dist(p.ear, p.shoulder) * 0.55 } };
+  }
+  const neck = mid(p.shoulderR, p.shoulderL), pelvis = mid(p.hipR, p.hipL), head = mid(p.earR, p.earL);
+  const shoulders = sure('shoulderR') && sure('shoulderL'), hips = hipSure('hipR') && hipSure('hipL');
+  lines.push([head, neck, shoulders && sure('earR') && sure('earL')], [neck, pelvis, shoulders && hips]);
+  lines.push([p.shoulderR, p.shoulderL, shoulders], [p.hipR, p.hipL, hips]);
+  for (const s of ['R', 'L']) {
+    chain(p['shoulder' + s], sure('shoulder' + s), ['elbow' + s, 'wrist' + s]);
+    chain(p['hip' + s], hipSure('hip' + s), ['knee' + s, 'ankle' + s]);
+  }
+  return { lines, head: { ...head, r: Math.max(dist(p.earR, p.earL) * 0.75, dist(p.shoulderR, p.shoulderL) * 0.24) } };
 }
 
 const num = (v) => `${Math.abs(v).toFixed(1)}°`;
@@ -64,13 +115,19 @@ const isZero = (v) => Math.abs(v) < 0.05;
 
 export function metrics(view, p, facing = 1) {
   const m = (key, label, value, direction) => ({ key, label, value: Math.round(value * 10) / 10, text: num(value), direction });
+  const higher = (v) => (isZero(v) ? '水平' : v > 0 ? '左側較高' : '右側較高');
+  if (view === 'pelvis') {
+    const c = tilt(p.handR, p.handL);
+    return [m('crest', '骨盆傾斜角（手叉腰）', c, higher(c))];
+  }
   if (view === 'front') {
-    const higher = (v) => (isZero(v) ? '水平' : v > 0 ? '左側較高' : '右側較高');
     const s = tilt(p.shoulderR, p.shoulderL), h = tilt(p.hipR, p.hipL), e = tilt(p.earR, p.earL);
+    const t = lean(mid(p.hipR, p.hipL), mid(p.shoulderR, p.shoulderL), 1);
     return [
       m('shoulder', '雙肩傾斜角', s, higher(s)),
       m('hip', '骨盆傾斜角', h, higher(h)),
       m('head', '頭部側傾角', e, isZero(e) ? '水平' : e > 0 ? '向右側傾' : '向左側傾'),
+      m('trunkSide', '軀幹側傾角', t, isZero(t) ? '垂直' : t > 0 ? '向左側傾' : '向右側傾'),
     ];
   }
   const dir = (v) => (isZero(v) ? '垂直' : v > 0 ? '向前' : '向後');
@@ -101,7 +158,7 @@ export const metricText = (m) => (m.direction && m.key !== 'cva' ? `${m.text} ${
 /** 依標點估計需遮蔽的頭部圓形範圍。 */
 export function autoMask(view, p, facing = 1) {
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  if (view === 'front') {
+  if (view !== 'side') {
     const r = Math.max(dist(p.earL, p.earR) * 0.95, dist(p.shoulderL, p.shoulderR) * 0.36);
     return { x: (p.earL.x + p.earR.x) / 2, y: (p.earL.y + p.earR.y) / 2 - r * 0.05, r };
   }

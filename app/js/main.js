@@ -1,7 +1,7 @@
-import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel } from './geometry.js';
+import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel, handsOnHips } from './geometry.js';
 import { level, camera, grab, grabStable, loadImage } from './camera.js';
 import { detector } from './detector.js';
-import { drawScene, buildCard, summaryText, conditions, fmtDate, turnText, VIEW, MODE } from './render.js';
+import { drawScene, buildCard, summaryText, conditions, fmtDate, turnText, stance, VIEW, MODE } from './render.js';
 import { saveRecord, listRecords, deleteRecord, clearRecords, expiresAt } from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -129,14 +129,15 @@ setInterval(() => {
 }, 100);
 
 const GUIDE = {
-  stand: '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間。雙腳與肩同寬，自然放鬆。',
+  stand: '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間。頭到腳都要入鏡。雙腳與肩同寬、平均踩地，不要倚靠桌椅，自然放鬆。',
   sit: '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間。雙腳平放，以平常坐姿放鬆。',
 };
+const PELVIS_GUIDE = '面向鏡頭，雙手叉腰：虎口向下壓住衣服，貼在兩側骨盆最上緣（髂嵴），左右手放在相同位置。建議由人員協助確認。這張只量骨盆，不取代正面照。';
 let camError = null;
 function describeShoot() {
   const view = queue[0];
   $('shootTitle').textContent = `拍攝${VIEW[view]}（${MODE[info.mode]}）`;
-  $('shootGuide').textContent = GUIDE[info.mode] + (queue.length > 1 ? '拍完正面後會自動倒數拍側面，不用再碰手機。' : view === 'side' ? '請受檢者側身，身體側面正對鏡頭。' : '');
+  $('shootGuide').textContent = view === 'pelvis' ? PELVIS_GUIDE : GUIDE[info.mode] + (queue.length > 1 ? '拍完正面後會自動倒數拍側面，不用再碰手機。' : view === 'side' ? '請受檢者側身，身體側面正對鏡頭。' : '');
   $('shoot').textContent = queue.length > 1 ? '開始連拍（正面→側面）' : `拍攝${VIEW[view]}`;
 }
 async function enterCamera() {
@@ -199,8 +200,8 @@ const RETRY_SECONDS = 5; // 身體偏轉時，留給受檢者轉正的時間
 async function capture(seconds, first = null) {
   const mine = job, id = ++shootId, alive = () => mine === job && id === shootId;
   setBusy(true);
-  const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：請側身站定' : '：請保持不動'}`;
-  const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] === 'front' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : info.mode === 'sit' ? title.replace('站定', '坐定') : title;
+  const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：請側身站定' : queue[0] === 'pelvis' ? '：雙手叉腰，請保持不動' : '：請保持不動'}`;
+  const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] !== 'side' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : info.mode === 'sit' ? title.replace('站定', '坐定') : title;
   for (let n = seconds; n > 0; n--) {
     overlay(n, label);
     if (n <= 3) beep(700, 120);
@@ -268,7 +269,7 @@ function accept({ canvas, level: lv, found = null }, auto) {
   if (old) deleteRecord(old.id).catch(() => {}); // 重拍成功後才移除舊影像與已存的報告卡
   todo = todo.filter((s) => s.view !== view); shots = shots.filter((s) => s.view !== view);
   retaking = false;
-  todo.push({ id: uid(), view, canvas, level: lv, takenAt: Date.now(), points: null, facing: 1, mask: null, maskManual: false, source: 'manual', uncertain: [], detected: false, found, legs: null, turn: null, message: '' });
+  todo.push({ id: uid(), view, canvas, level: lv, takenAt: Date.now(), points: null, facing: 1, mask: null, maskManual: false, source: 'manual', uncertain: [], detected: false, found, legs: null, limbs: null, stick: true, hipChecked: false, feet: null, turn: null, message: '' });
   if (queue.length) {
     describeShoot();
     toast(`${VIEW[view]}已完成，接著${auto ? '拍攝' : '選擇'}${VIEW[queue[0]]}`);
@@ -300,12 +301,12 @@ async function enterEdit() {
     status($('aiStatus'), 'AI 標點中，第一次使用需載入約 25 MB…');
     paint();
     await new Promise((r) => setTimeout(r, 60)); // 讓畫面先更新
-    const fail = (why) => { s.message = `${why}，請逐一移動每個標點到正確位置，並確認臉部已遮蔽。`; s.uncertain = Object.keys(s.points); };
+    const fail = (why) => { s.message = `${why}，請逐一移動每個標點到正確位置，並確認臉部已遮蔽。`; s.uncertain = POINTS[s.view].map(([k]) => k); };
     try {
       const r = s.found ?? (await detector.detect(s.canvas, s.view));
       s.found = null;
       if (r) {
-        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain; s.legs = r.legs; s.turn = r.turn;
+        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain; s.legs = r.legs; s.limbs = r.limbs; s.feet = r.feet; s.turn = r.turn;
         s.message = (r.people > 1 ? '畫面中有多人，請確認標到正確的受檢者，並注意其他人的臉不會被遮蔽。' : '')
           + (r.uncertain.length ? '部分標點看不清楚，請優先確認標示「待確認」的點。' : '請確認每個標點的位置。');
       } else fail('AI 找不到受檢者');
@@ -321,7 +322,6 @@ async function enterEdit() {
   $('handles').hidden = false;
   $('confirmPoints').disabled = false;
   status($('aiStatus'), s.message, s.source === 'manual' ? 'bad' : '');
-  $('turnNotice').textContent = s.turn && !s.turn.ok ? `${turnText(s)}。斜拍會讓角度失真，建議重新拍攝。` : '';
   buildHandles();
   paint();
 }
@@ -357,6 +357,8 @@ function move(k, x, y) {
   else {
     if (shot.source === 'ai') shot.source = 'adjusted';
     shot.uncertain = shot.uncertain.filter((u) => u !== k);
+    if (k.startsWith('hip')) shot.hipMoved = { ...shot.hipMoved, [k]: true };
+    shot.hipChecked = shot.view === 'side' ? !!shot.hipMoved?.hip : !!(shot.hipMoved?.hipR && shot.hipMoved?.hipL);
     updateMask();
   }
   paint();
@@ -392,9 +394,24 @@ function loupe(k, scale) {
     x.moveTo(130, 90); x.lineTo(130, 170); x.moveTo(90, 130); x.lineTo(170, 130); x.stroke();
   }
 }
+/** 拍攝問題的提醒。歪斜可能就是受檢者原本的姿勢，所以只提醒，不自動重拍也不修正數值。 */
+function notice() {
+  if (!shot.detected) return '';
+  const st = stance(shot, info), out = [];
+  if (shot.turn && !shot.turn.ok) out.push(`${turnText(shot)}。斜拍會讓角度失真，建議重新拍攝。`);
+  if (shot.view === 'pelvis' && shot.source !== 'manual' && !handsOnHips(shot.points)) out.push('雙手看起來沒有叉在骨盆兩側。請確認標點，或重新拍攝。');
+  if (st?.sway) out.push(`${st.text}。請確認是否倚靠物品或重心偏一側；若站正後仍如此，可能是原本的姿勢，可保留。`);
+  else if (st && !st.ok) out.push('雙腳未完整入鏡，無法確認是否站歪。建議退後，讓頭到腳都入鏡後重拍。');
+  return out.join('\n');
+}
+// 遮蔽會蓋住這些標點，選取時需看到原始影像才能對位
+const UNDER_MASK = ['earR', 'earL', 'ear', 'c7'];
 function paint() {
   const { width: w, height: h } = shot.canvas;
-  drawScene($('editCanvas').getContext('2d'), shot, { blur: info.blur && !$('peek').checked, dots: false });
+  const reveal = shot.detected && (UNDER_MASK.includes(selected) || $('peek').checked);
+  drawScene($('editCanvas').getContext('2d'), shot, { blur: info.blur && !reveal, dots: false, maskOutline: info.blur });
+  const note = notice();
+  if ($('turnNotice').textContent !== note) $('turnNotice').textContent = note;
   for (const n of $('handles').children) {
     const k = n.dataset.k, m = shot.mask, p = k === 'mask' ? { x: m.x, y: Math.max(h * 0.02, m.y - m.r) } : shot.points[k];
     n.style.left = `${(p.x / w) * 100}%`; n.style.top = `${(p.y / h) * 100}%`;
@@ -409,6 +426,8 @@ function paint() {
   $('faceDir').textContent = `面向：${shot.facing > 0 ? '右' : '左'}（切換）`;
   $('toggleC7').textContent = shot.points.c7 ? '移除 C7' : '加入 C7 標點';
   $('toggleLegs').textContent = shot.points.knee ? '移除髖膝踝角度' : '加入髖膝踝角度（需全身入鏡）';
+  $('stickTools').hidden = !shot.limbs;
+  $('stick').checked = shot.stick;
   $('maskSize').value = (shot.mask.r / Math.max(w, h)) * 100;
 }
 $('pad').onclick = (e) => { const d = e.target.dataset.nudge; if (d) nudge(selected, d.split(',').map(Number)); };
@@ -445,6 +464,7 @@ $('toggleLegs').onclick = () => {
 };
 $('maskSize').oninput = (e) => { shot.mask.r = (+e.target.value / 100) * Math.max(shot.canvas.width, shot.canvas.height); shot.maskManual = true; paint(); };
 $('peek').onchange = paint;
+$('stick').onchange = (e) => { shot.stick = e.target.checked; paint(); };
 $('retake').onclick = () => { retaking = true; queue = [shot.view]; go(2); };
 $('confirmPoints').onclick = () => {
   // 沒有 AI 結果時，標點只是預設位置，全部移動過才能產生報告
@@ -473,6 +493,7 @@ async function enterReport() {
   const missing = ['front', 'side'].find((v) => !shots.some((s) => s.view === v));
   $('otherView').hidden = !missing;
   if (missing) $('otherView').textContent = `繼續拍攝${VIEW[missing]}`;
+  $('pelvisView').hidden = shots.some((s) => s.view === 'pelvis');
   let saved = true;
   for (const s of shots) {
     let card;
@@ -504,6 +525,7 @@ $('copyText').onclick = async () => {
   }
 };
 $('otherView').onclick = () => { queue = ['front', 'side'].filter((v) => !shots.some((s) => s.view === v)); go(2); };
+$('pelvisView').onclick = () => { queue = ['pelvis']; go(2); };
 $('restart').onclick = () => {
   info = null; todo = []; shots = []; shot = null; queue = [];
   urls.forEach(URL.revokeObjectURL); urls = [];
