@@ -1,9 +1,11 @@
 import { metrics, bodySway, stickFigure, POINTS, LEGS } from './geometry.js';
 
 const FONT = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif';
-const INK = '#14272b', MUTED = '#54686c', ACCENT = '#0b6e69', LINE = '#ffd23f', PLUMB = '#38e1d3';
+const INK = '#2a2236', MUTED = '#5f566c', ACCENT = '#77589b', LINE = '#ffd23f', PLUMB = '#cfaeff';
 export const VIEW = { front: '正面', side: '側面', pelvis: '骨盆定位' };
-export const MODE = { stand: '站姿', sit: '坐姿' };
+const MODE = { stand: '站姿', sit: '坐姿' }; // 舊紀錄使用；新的拍攝一律為 guided
+/** guided：以手定位骨盆或髖部的站姿。 */
+export const modeName = (mode, view) => MODE[mode] ?? (view === 'side' ? '手貼髖側站姿' : '叉腰站姿');
 export const DISCLAIMER = '本圖為姿勢影像紀錄與角度量測輔助，僅供參考，非醫療診斷。量測值受拍攝距離、鏡頭高度、水平校準、穿著與當下姿勢影響，可能有誤差；最終評估須由執業醫師綜合判定。';
 
 /** 馬賽克：先填滿底色再疊上極低解析度影像，原始像素不會保留在輸出圖中。 */
@@ -11,11 +13,11 @@ function drawMask(ctx, img, { x, y, r }) {
   const n = 8, s = document.createElement('canvas');
   s.width = s.height = n;
   const c = s.getContext('2d');
-  c.fillStyle = '#9aa5a7'; c.fillRect(0, 0, n, n);
+  c.fillStyle = '#a39cab'; c.fillRect(0, 0, n, n);
   c.drawImage(img, x - r, y - r, r * 2, r * 2, 0, 0, n, n);
   ctx.save();
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = '#9aa5a7'; ctx.fill(); ctx.clip();
+  ctx.fillStyle = '#a39cab'; ctx.fill(); ctx.clip();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(s, x - r, y - r, r * 2, r * 2);
   ctx.restore();
@@ -63,14 +65,10 @@ export function drawScene(ctx, shot, { blur, dots = true, maskOutline = false })
 
   const seg = (...a) => line(ctx, u, ...a);
   if (shot.stick && shot.limbs) drawStick(ctx, u, stickFigure(view, p, shot.limbs, shot));
-  if (view === 'pelvis') {
-    const a = p.handR, b = p.handL, my = (a.y + b.y) / 2, pad = Math.abs(b.x - a.x) * 0.35;
-    seg({ x: Math.min(a.x, b.x) - pad, y: my }, { x: Math.max(a.x, b.x) + pad, y: my }, PLUMB, 1.5, [6, 6]);
-    seg(a, b, LINE, 3.5);
-  } else if (view === 'front') {
-    const cx = (p.hipL.x + p.hipR.x) / 2;
+  if (view === 'front') {
+    const cx = (p.handL.x + p.handR.x) / 2;
     seg({ x: cx, y: 0 }, { x: cx, y: h }, PLUMB, 2, [12, 8]);
-    for (const k of ['ear', 'shoulder', 'hip']) {
+    for (const k of ['ear', 'shoulder', 'hand']) {
       const a = p[k + 'R'], b = p[k + 'L'], my = (a.y + b.y) / 2, pad = Math.abs(b.x - a.x) * 0.35;
       seg({ x: Math.min(a.x, b.x) - pad, y: my }, { x: Math.max(a.x, b.x) + pad, y: my }, PLUMB, 1.5, [6, 6]);
       seg(a, b, LINE, 3.5);
@@ -104,7 +102,7 @@ function drawJointLabels(ctx, { canvas: img, points: p, view, facing }) {
     const s = `${m.leg} ${Math.round(m.value)}°`, w = ctx.measureText(s).width + 16 * u, h = 34 * u, q = at[m.key], gap = 22 * u;
     let x = facing > 0 ? q.x - gap - w : q.x + gap;
     if (x < 0) x = q.x + gap; else if (x + w > img.width) x = q.x - gap - w;
-    ctx.fillStyle = 'rgba(12,26,28,.82)'; ctx.fillRect(x, q.y - h / 2, w, h);
+    ctx.fillStyle = 'rgba(27,21,36,.82)'; ctx.fillRect(x, q.y - h / 2, w, h);
     ctx.fillStyle = '#fff'; ctx.fillText(s, x + 8 * u, q.y);
   }
 }
@@ -126,7 +124,7 @@ export function turnText(shot) {
 }
 /** 正面站姿的歪斜檢查；不適用時為 null。左右以受檢者為準。 */
 export function stance(shot, info) {
-  if (shot.view !== 'front' || info.mode !== 'stand') return null;
+  if (shot.view !== 'front' || info.mode === 'sit') return null;
   if (shot.source === 'manual') return { ok: true, text: '未評估' };
   if (!shot.feet) return { ok: false, text: '雙腳未完整入鏡，無法評估' };
   const s = bodySway(shot.points, shot.feet), side = s.deg > 0 ? '左' : '右';
@@ -136,7 +134,7 @@ export function conditions(shot, info) {
   return [
     ['受檢者代號', info.subject || '未填'],
     [shot.level.kind === 'upload' ? '匯入時間' : '拍攝時間', fmtDate(shot.takenAt)],
-    ['模式／視角', `${MODE[info.mode]}／${VIEW[shot.view]}`],
+    ['模式／視角', `${modeName(info.mode, shot.view)}／${VIEW[shot.view]}`],
     ['水平校準', levelText(shot.level)],
     ['身體方向', turnText(shot)],
     ...(stance(shot, info) ? [['站姿歪斜', stance(shot, info).text]] : []),
@@ -148,7 +146,7 @@ export function conditions(shot, info) {
 }
 export function summaryText(shots, info) {
   return shots.map((s) => [
-    `【姿勢量測｜${MODE[info.mode]}・${VIEW[s.view]}】`,
+    `【姿勢量測｜${modeName(info.mode, s.view)}・${VIEW[s.view]}】`,
     ...metrics(s.view, s.points, s.facing).map((m) => `${m.label}：${m.direction ? `${m.text}（${m.direction}）` : m.text}`),
     ...conditions(s, info).filter(([k]) => k !== '模式／視角').map(([k, v]) => `${k}：${v}`),
   ].join('\n')).join('\n\n') + '\n\n僅供參考，非醫療診斷。左右以受檢者為準。';
@@ -174,9 +172,11 @@ export function buildCard(shot, info) {
   };
   ctx.textBaseline = 'top';
 
+  ctx.fillStyle = '#8c6ead'; ctx.fillRect(0, 0, W, 14);
+  ctx.fillStyle = '#f97c96'; ctx.fillRect(W * 0.6, 0, W * 0.4, 14);
   text('姿勢量測對照卡', P, 54, 60, INK, 700);
   ctx.font = `700 40px ${FONT}`;
-  const tag = `${MODE[info.mode]}・${VIEW[shot.view]}`, tw = ctx.measureText(tag).width + 56;
+  const tag = `${modeName(info.mode, shot.view)}・${VIEW[shot.view]}`, tw = ctx.measureText(tag).width + 56;
   ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(W - P - tw, 50, tw, 74, 12); ctx.fill();
   text(tag, W - P - tw + 28, 66, 40, '#fff', 700);
 
@@ -189,7 +189,7 @@ export function buildCard(shot, info) {
       const small = m.key === 'cva';
       text(m.direction, small ? x : x + vw + 22, small ? y + 142 : y + 84, small ? 28 : 36, small ? MUTED : ACCENT, small ? 400 : 700);
       y += small ? 196 : 164;
-      ctx.fillStyle = '#d5dedf'; ctx.fillRect(x, y - 10, w, 2);
+      ctx.fillStyle = '#e0d8e9'; ctx.fillRect(x, y - 10, w, 2);
       y += 18;
     }
     const legs = all.filter((i) => i.leg), col = w / 3;
@@ -198,7 +198,7 @@ export function buildCard(shot, info) {
       text(m.text, x + col * i, y + 38, 46, INK, 700);
       text(m.direction, x + col * i, y + 94, 27, ACCENT, 700);
     });
-    if (legs.length) { ctx.fillStyle = '#d5dedf'; ctx.fillRect(x, y + 138, w, 2); y += 156; }
+    if (legs.length) { ctx.fillStyle = '#e0d8e9'; ctx.fillRect(x, y + 138, w, 2); y += 156; }
     return y;
   };
   const drawConditions = (x, y, w) => {
@@ -231,7 +231,7 @@ export function buildCard(shot, info) {
     end = Math.max(drawMetrics(P, y, cw), drawConditions(P + cw + 60, y, cw));
   }
   end += 30;
-  ctx.fillStyle = '#d5dedf'; ctx.fillRect(P, end, W - P * 2, 2);
+  ctx.fillStyle = '#e0d8e9'; ctx.fillRect(P, end, W - P * 2, 2);
   end += 24;
   ctx.font = `400 26px ${FONT}`;
   for (const l of wrap(ctx, `左右以受檢者為準。${DISCLAIMER}`, W - P * 2)) { text(l, P, end, 26, MUTED); end += 38; }

@@ -1,7 +1,7 @@
 import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel, handsOnHips, stickFigure, poseCheck, poseTemplate, moveSpeed } from './geometry.js';
 import { level, camera, grab, grabStable, loadImage } from './camera.js';
 import { detector } from './detector.js';
-import { drawScene, drawStick, buildCard, summaryText, conditions, fmtDate, turnText, stance, VIEW, MODE } from './render.js';
+import { drawScene, drawStick, buildCard, summaryText, conditions, fmtDate, turnText, stance, VIEW, modeName } from './render.js';
 import { saveRecord, listRecords, deleteRecord, clearRecords, expiresAt } from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,7 @@ let historyUrls = [];
 function show(id) {
   document.querySelectorAll('main > section').forEach((s) => { s.hidden = s.id !== id; });
   $('steps').hidden = id === 'history';
+  document.body.classList.toggle('focus', id === 's2' || id === 's3'); // 拍攝與標點時收起標題列
   scrollTo(0, 0);
   $(id).querySelector('h2').focus({ preventScroll: true });
 }
@@ -128,16 +129,16 @@ setInterval(() => {
   $('shoot').disabled = !camReady || !(l ? performance.now() < okUntil : $('manualLevel').checked);
 }, 100);
 
+const DISTANCE = '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間，頭到腳都要入鏡。';
 const GUIDE = {
-  stand: '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間。頭到腳都要入鏡。雙腳與肩同寬、平均踩地，不要倚靠桌椅，自然放鬆。',
-  sit: '距鏡頭約 2–2.5 公尺，鏡頭高度在胸口到骨盆之間。雙腳平放，以平常坐姿放鬆。',
+  front: '面向鏡頭，雙腳與肩同寬。雙手叉腰，虎口向下壓住衣服，貼在兩側骨盆最上緣，左右放在相同位置，不要聳肩。',
+  side: '側身自然站直。靠鏡頭那隻手垂下，手掌貼住大腿外側最凸的骨頭（原地踏步時會跟著滾動的那塊）。',
 };
-const PELVIS_GUIDE = '面向鏡頭，雙手叉腰：虎口向下壓住衣服，貼在兩側骨盆最上緣（髂嵴），左右手放在相同位置。建議由人員協助確認。這張只量骨盆，不取代正面照。';
 let camError = null;
 function describeShoot() {
   const view = queue[0];
-  $('shootTitle').textContent = `拍攝${VIEW[view]}（${MODE[info.mode]}）`;
-  $('shootGuide').textContent = view === 'pelvis' ? PELVIS_GUIDE : GUIDE[info.mode] + (queue.length > 1 ? '拍完正面後會接著拍側面，不用再碰手機。' : view === 'side' ? '請受檢者側身，身體側面正對鏡頭。' : '');
+  $('shootTitle').textContent = `拍攝${VIEW[view]}（${modeName(info.mode, view)}）`;
+  $('shootGuide').textContent = GUIDE[view] + DISTANCE + (queue.length > 1 ? '拍完正面後會接著拍側面，不用再碰手機。' : '');
   const how = option('delay') === 'auto' ? '自動拍攝' : '拍攝';
   $('shoot').textContent = queue.length > 1 ? `開始${how}（正面→側面）` : `${how}${VIEW[view]}`;
 }
@@ -218,8 +219,8 @@ async function liveLoop(mine) {
     const view = queue[0], w = out.width, h = out.height;
     if (!view) return;
     const t = poseTemplate(view, info.mode, w, h);
-    ctx.globalAlpha = 0.6;
-    drawStick(ctx, 1, stickFigure(view, t.points, t.limbs, { hipChecked: true }), '#38e1d3', 4);
+    ctx.globalAlpha = 0.9;
+    drawStick(ctx, 1, stickFigure(view, t.points, t.limbs, { hipChecked: true }), '#cfaeff', 7);
     ctx.globalAlpha = 1;
   };
   const size = () => {
@@ -264,8 +265,8 @@ async function capture(when, first = null) {
   let seconds = when === 'auto' ? 5 : when;
   const mine = job, id = ++shootId, alive = () => mine === job && id === shootId;
   setBusy(true);
-  const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：請側身站定' : queue[0] === 'pelvis' ? '：雙手叉腰，請保持不動' : '：請保持不動'}`;
-  const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] !== 'side' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : info.mode === 'sit' ? title.replace('站定', '坐定') : title;
+  const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：側身，手貼大腿外側' : '：雙手叉腰，請保持不動'}`;
+  const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] !== 'side' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : title;
   live.paused = false;
   if (auto) {
     live.okSince = 0;
@@ -373,7 +374,7 @@ async function enterEdit() {
   $('editCanvas').width = s.canvas.width; $('editCanvas').height = s.canvas.height;
   $('turnNotice').textContent = '';
   selected = POINTS[s.view][0][0];
-  $('handles').replaceChildren(); $('pointChips').replaceChildren(); // 清掉前一個視角的標點
+  $('handles').replaceChildren(); // 清掉前一個視角的標點
   if (!s.points) { s.points = defaultPoints(s.view, s.canvas.width, s.canvas.height); updateMask(); }
   if (!s.detected) {
     $('confirmPoints').disabled = true;
@@ -387,9 +388,11 @@ async function enterEdit() {
       const r = s.found ?? (await detector.detect(s.canvas, s.view));
       s.found = null;
       if (r) {
-        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain; s.legs = r.legs; s.limbs = r.limbs; s.feet = r.feet; s.turn = r.turn;
+        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain; s.legs = r.legs; s.limbs = r.limbs; s.feet = r.feet; s.hipChecked = r.handOnHip;
+        if (s.view === 'side' && !r.handOnHip && !s.uncertain.includes('hip')) s.uncertain = [...s.uncertain, 'hip'];
+        s.turn = r.turn;
         s.message = (r.people > 1 ? '畫面中有多人，請確認標到正確的受檢者，並注意其他人的臉不會被遮蔽。' : '')
-          + (r.uncertain.length ? '部分標點看不清楚，請優先確認標示「待確認」的點。' : '請確認每個標點的位置。');
+          + (s.uncertain.length ? '紅色標點看不清楚，請優先確認。' : '');
       } else fail('AI 找不到受檢者');
     } catch (e) {
       console.error(e);
@@ -423,11 +426,6 @@ function buildHandles() {
     };
     return h;
   }));
-  $('pointChips').replaceChildren(...names().map(([k, label]) => {
-    const c = el('button', { type: 'button', textContent: label, onclick: () => select(k) });
-    c.dataset.k = k;
-    return c;
-  }));
 }
 function select(k) { selected = k; paint(); }
 function move(k, x, y) {
@@ -438,8 +436,7 @@ function move(k, x, y) {
   else {
     if (shot.source === 'ai') shot.source = 'adjusted';
     shot.uncertain = shot.uncertain.filter((u) => u !== k);
-    if (k.startsWith('hip')) shot.hipMoved = { ...shot.hipMoved, [k]: true };
-    shot.hipChecked = shot.view === 'side' ? !!shot.hipMoved?.hip : !!(shot.hipMoved?.hipR && shot.hipMoved?.hipL);
+    if (k === 'hip') shot.hipChecked = true;
     updateMask();
   }
   paint();
@@ -468,7 +465,7 @@ function loupe(k, scale) {
   c.hidden = false;
   const leftHalf = p.x < shot.canvas.width / 2;
   c.style.left = leftHalf ? 'auto' : '8px'; c.style.right = leftHalf ? '8px' : 'auto';
-  x.fillStyle = '#0c1a1c'; x.fillRect(0, 0, 260, 260);
+  x.fillStyle = '#1b1524'; x.fillRect(0, 0, 260, 260);
   x.drawImage(shot.canvas, p.x - r, p.y - r, r * 2, r * 2, 0, 0, 260, 260);
   for (const [color, w] of [['#000', 5], ['#ffd23f', 2]]) {
     x.strokeStyle = color; x.lineWidth = w; x.beginPath();
@@ -479,10 +476,11 @@ function loupe(k, scale) {
 function notice() {
   if (!shot.detected) return '';
   const st = stance(shot, info), out = [];
-  if (shot.turn && !shot.turn.ok) out.push(`${turnText(shot)}。斜拍會讓角度失真，建議重新拍攝。`);
-  if (shot.view === 'pelvis' && shot.source !== 'manual' && !handsOnHips(shot.points)) out.push('雙手看起來沒有叉在骨盆兩側。請確認標點，或重新拍攝。');
-  if (st?.sway) out.push(`${st.text}。請確認是否倚靠物品或重心偏一側；若站正後仍如此，可能是原本的姿勢，可保留。`);
-  else if (st && !st.ok) out.push('雙腳未完整入鏡，無法確認是否站歪。建議退後，讓頭到腳都入鏡後重拍。');
+  if (shot.turn && !shot.turn.ok) out.push(`${turnText(shot)}，角度會失真，建議重拍。`);
+  if (shot.view === 'side' && shot.source !== 'manual' && !shot.hipChecked) out.push('手沒貼在大腿外側，髖部是 AI 推測，請拖曳確認。');
+  if (shot.view === 'front' && shot.source !== 'manual' && !handsOnHips(shot.points)) out.push('雙手沒有叉在骨盆兩側，請拖曳確認或重拍。');
+  if (st?.sway) out.push(`${st.text}。若沒有倚靠物品，可能是原本的姿勢，可保留。`);
+  else if (st && !st.ok) out.push('雙腳未完整入鏡，無法判斷是否站歪。');
   return out.join('\n');
 }
 // 遮蔽會蓋住這些標點，選取時需看到原始影像才能對位
@@ -497,11 +495,11 @@ function paint() {
     const k = n.dataset.k, m = shot.mask, p = k === 'mask' ? { x: m.x, y: Math.max(h * 0.02, m.y - m.r) } : shot.points[k];
     n.style.left = `${(p.x / w) * 100}%`; n.style.top = `${(p.y / h) * 100}%`;
     n.classList.toggle('sel', k === selected);
+    n.classList.toggle('warn', shot.uncertain.includes(k));
   }
-  for (const c of $('pointChips').children) {
-    c.setAttribute('aria-pressed', c.dataset.k === selected);
-    c.classList.toggle('warn', shot.uncertain.includes(c.dataset.k));
-  }
+  const label = Object.fromEntries(names()), todoPoints = shot.uncertain.filter((k) => label[k]).map((k) => label[k]);
+  $('pointInfo').textContent = !shot.detected ? '' : `${label[selected]}・${todoPoints.length ? `待確認：${todoPoints.join('、')}` : '拖曳圓點可修正'}`;
+  $('pointInfo').classList.toggle('warn', todoPoints.length > 0);
   $('metrics').replaceChildren(...metrics(shot.view, shot.points, shot.facing).map((m) =>
     el('div', {}, el('dt', { textContent: m.label }), el('dd', { textContent: m.text }, el('small', { textContent: m.direction })))));
   $('faceDir').textContent = `面向：${shot.facing > 0 ? '右' : '左'}（切換）`;
@@ -514,7 +512,7 @@ function paint() {
 $('faceDir').onclick = () => { shot.facing *= -1; if (shot.source === 'ai') shot.source = 'adjusted'; updateMask(); paint(); };
 $('toggleC7').onclick = () => {
   const p = shot.points;
-  if (p.c7) { delete p.c7; if (selected === 'c7') selected = 'ear'; } else {
+  if (p.c7) { delete p.c7; shot.uncertain = shot.uncertain.filter((k) => k !== 'c7'); if (selected === 'c7') selected = 'ear'; } else {
     const d = p.shoulder.y - p.ear.y;
     p.c7 = { x: clamp(p.shoulder.x - shot.facing * d * 0.3, shot.canvas.width), y: clamp(p.shoulder.y - d * 0.3, shot.canvas.height) };
     if (shot.source === 'ai') shot.source = 'adjusted';
@@ -556,12 +554,12 @@ $('confirmPoints').onclick = () => {
 };
 
 // ── 4 報告 ──
-const fileName = (r) => `姿勢量測_${r.subject || '未填代號'}_${VIEW[r.view]}_${MODE[r.mode]}_${new Date(r.createdAt - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}.png`;
+const fileName = (r) => `姿勢量測_${r.subject || '未填代號'}_${VIEW[r.view]}_${modeName(r.mode, r.view)}_${new Date(r.createdAt - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}.png`;
 function fileButtons(rec, url, cls = 'primary') {
-  const out = [el('a', { className: cls, href: url, download: fileName(rec), textContent: '下載 PNG' })];
+  const out = [el('a', { className: cls, href: url, download: fileName(rec), textContent: '下載' })];
   const file = new File([rec.card], fileName(rec), { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {
-    out.push(el('button', { type: 'button', className: 'secondary', textContent: '分享／存到相簿', onclick: () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('無法分享，請改用下載'); }) }));
+    out.push(el('button', { type: 'button', className: 'secondary', textContent: '分享', onclick: () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast('無法分享，請改用下載'); }) }));
   }
   return out;
 }
@@ -573,7 +571,6 @@ async function enterReport() {
   const missing = ['front', 'side'].find((v) => !shots.some((s) => s.view === v));
   $('otherView').hidden = !missing;
   if (missing) $('otherView').textContent = `繼續拍攝${VIEW[missing]}`;
-  $('pelvisView').hidden = shots.some((s) => s.view === 'pelvis');
   let saved = true;
   for (const s of shots) {
     let card;
@@ -605,7 +602,6 @@ $('copyText').onclick = async () => {
   }
 };
 $('otherView').onclick = () => { queue = ['front', 'side'].filter((v) => !shots.some((s) => s.view === v)); go(2); };
-$('pelvisView').onclick = () => { queue = ['pelvis']; go(2); };
 $('restart').onclick = () => {
   info = null; todo = []; shots = []; shot = null; queue = [];
   urls.forEach(URL.revokeObjectURL); urls = [];
@@ -649,7 +645,7 @@ function renderHistory() {
     box.onchange = () => { picked = box.checked ? [...picked, r.id].slice(-2) : picked.filter((i) => i !== r.id); renderHistory(); };
     const url = urlOf(r);
     return el('li', {},
-      el('h3', { textContent: `${r.subject || '未填代號'}・${MODE[r.mode]}・${VIEW[r.view]}` }),
+      el('h3', { textContent: `${r.subject || '未填代號'}・${modeName(r.mode, r.view)}・${VIEW[r.view]}` }),
       el('p', { textContent: `${fmtDate(r.createdAt)}，${new Date(expiresAt(r)).toLocaleDateString('zh-TW')} 後刪除` }),
       el('p', { textContent: r.metrics.map((m) => `${m.label} ${metricText(m)}`).join('；') }),
       el('div', { className: 'row' },
@@ -672,7 +668,7 @@ function renderHistory() {
   const keys = [...new Map([...a.metrics, ...b.metrics].map((m) => [m.key, m.label]))];
   $('compare').replaceChildren(
     el('h3', { textContent: `${a.subject}・${VIEW[a.view]}比較` }),
-    ...(a.mode !== b.mode ? [el('p', { textContent: '兩次的姿勢模式不同（站姿／坐姿），數值不宜直接比較。' })] : []),
+    ...(a.mode !== b.mode ? [el('p', { textContent: '兩次的拍攝姿勢不同，數值不宜直接比較。' })] : []),
     el('table', {}, tr('th', ['', fmtDate(a.createdAt), fmtDate(b.createdAt)]),
       ...keys.map(([k, label]) => tr('td', [label, cell(a.metrics.find((m) => m.key === k)), cell(b.metrics.find((m) => m.key === k))]))),
     el('div', { className: 'pair' }, ...pair.map((r) => el('img', { src: urlOf(r), alt: `${fmtDate(r.createdAt)} 報告卡` }))));
