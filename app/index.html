@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- 禁止連往任何外部主機，影像與數值不會離開裝置 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0b3f42">
+<title>姿勢量測</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>姿勢量測</h1>
+  <button type="button" class="bar-btn" id="openHistory">過去紀錄</button>
+</header>
+<ol class="steps" id="steps" aria-label="檢測進度">
+  <li>設定</li><li>水平</li><li>拍攝</li><li>標點</li><li>報告</li>
+</ol>
+
+<main>
+  <!-- 1 設定 -->
+  <section id="s1" class="step">
+    <h2 tabindex="-1">檢測設定</h2>
+    <form id="setup" novalidate>
+      <fieldset class="seg"><legend>姿勢</legend>
+        <label><input type="radio" name="mode" value="stand" checked><span>站姿</span></label>
+        <label><input type="radio" name="mode" value="sit"><span>坐姿</span></label>
+      </fieldset>
+      <fieldset class="seg"><legend>視角</legend>
+        <label><input type="radio" name="views" value="front" checked><span>正面<small>左右歪斜</small></span></label>
+        <label><input type="radio" name="views" value="side"><span>側面<small>駝背、頭部前傾</small></span></label>
+        <label><input type="radio" name="views" value="front,side"><span>正面＋側面<small>連續拍攝</small></span></label>
+      </fieldset>
+      <label class="field">受檢者代號（選填）
+        <input type="text" name="subject" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="例如 P-001" aria-describedby="subjectHelp">
+        <small id="subjectHelp">只用英文、數字、- 或 _。請勿填姓名、身分證字號或病歷號。</small>
+      </label>
+      <label class="field">備註（選填）
+        <input type="text" name="note" maxlength="60" autocomplete="off" placeholder="例如：穿著寬鬆外套">
+        <small>會印在報告卡上，請勿填可辨識個人的資料。</small>
+      </label>
+      <label class="check"><input type="checkbox" name="blur" checked><span>遮蔽臉部</span></label>
+      <label class="check"><input type="checkbox" name="consent"><span>已告知受檢者，並取得拍攝同意（必填）</span></label>
+      <p class="error" id="setupError" role="alert"></p>
+      <button class="primary" type="submit">下一步</button>
+    </form>
+    <p class="fine">影像只在這台裝置上處理。報告卡與數值會存在這個瀏覽器 30 天，原始照片不保存。</p>
+    <details class="fine"><summary>使用範圍與免責聲明</summary>
+      <p>本系統僅限授權診所內部使用，定位為「姿勢影像紀錄與角度量測輔助工具」，供醫師於看診時作為參考，不構成自動醫療診斷、病歷判讀或醫療器材處方依據。量測數值受拍攝距離、鏡頭高度、水平校準、穿著遮蔽與受檢者當下姿勢影響，可能存在誤差；最終臨床評估、檢查安排與處置仍須由具執照醫師結合問診、理學檢查或合規影像檢查綜合判定。影像與量測紀錄之保存、去識別化及調閱，應依診所內部資安與個資管理規範辦理。</p>
+    </details>
+  </section>
+
+  <!-- 2 水平 -->
+  <section id="s2" class="step" hidden>
+    <h2 tabindex="-1">鏡頭水平校準</h2>
+    <p>將手機直立固定在腳架上，鏡頭對齊受檢者胸口到骨盆的高度。</p>
+    <div id="sensorBox">
+      <div class="gauge" id="gauge" aria-hidden="true"><i class="target"></i><i class="bubble" id="bubble"></i></div>
+      <dl class="readout"><div><dt>俯仰</dt><dd id="pitch">–</dd></div><div><dt>側傾</dt><dd id="roll">–</dd></div></dl>
+      <p class="status" id="levelStatus" role="status">正在讀取水平感測器…</p>
+    </div>
+    <button type="button" class="secondary wide" id="askSensor" hidden>啟用水平儀</button>
+    <label class="check" id="manualBox" hidden><input type="checkbox" id="manualLevel"><span>已確認裝置固定在水平桌面或腳架上</span></label>
+    <div class="actions"><button type="button" class="secondary" data-go="1">上一步</button><button type="button" class="primary" id="levelNext" disabled>下一步</button></div>
+    <button type="button" class="link" data-upload>改用現有照片</button>
+  </section>
+
+  <!-- 3 拍攝 -->
+  <section id="s3" class="step" hidden>
+    <h2 tabindex="-1" id="shootTitle">拍攝</h2>
+    <p id="shootGuide"></p>
+    <div class="stage" id="camStage">
+      <video id="video" playsinline muted></video>
+      <div class="guides" aria-hidden="true"><i class="plumb"></i><i class="hline sh"></i><i class="hline hp"></i></div>
+      <span class="chip" id="liveLevel"></span>
+      <strong class="count" id="count" role="status"></strong>
+      <p class="cam-msg" id="camMsg" role="alert"></p>
+    </div>
+    <div class="shoot" id="shootBtns">
+      <button type="button" class="primary" data-shoot="3">3 秒後拍照</button>
+      <button type="button" class="primary" data-shoot="5">5 秒後拍照</button>
+      <button type="button" class="secondary" data-shoot="clip">錄 3 秒取穩定畫面</button>
+    </div>
+    <button type="button" class="secondary wide" id="cancelShoot" hidden>取消</button>
+    <div class="actions"><button type="button" class="secondary" data-go="2">上一步</button><button type="button" class="secondary" id="flip">切換鏡頭</button></div>
+    <button type="button" class="link" data-upload>改用現有照片</button>
+  </section>
+
+  <!-- 4 標點 -->
+  <section id="s4" class="step" hidden>
+    <h2 tabindex="-1" id="editTitle">確認標點</h2>
+    <p class="status" id="aiStatus" role="status"></p>
+    <div class="edit">
+      <div>
+        <div class="stage" id="editStage"><canvas id="editCanvas" role="img" aria-label="受檢者照片與標點"></canvas><div id="handles"></div><canvas id="loupe" width="260" height="260" hidden aria-hidden="true"></canvas></div>
+      </div>
+      <div class="panel">
+        <dl class="metrics" id="metrics"></dl>
+        <div class="tools">
+          <p class="label">選擇標點後可拖曳，或用箭頭微調</p>
+          <div class="chips" id="pointChips"></div>
+          <div class="pad" id="pad" role="group" aria-label="微調選取的標點">
+            <button type="button" data-nudge="-1,0" aria-label="向左">←</button><button type="button" data-nudge="0,-1" aria-label="向上">↑</button><button type="button" data-nudge="0,1" aria-label="向下">↓</button><button type="button" data-nudge="1,0" aria-label="向右">→</button>
+          </div>
+        </div>
+        <div class="tools" id="sideTools">
+          <button type="button" class="secondary" id="faceDir"></button>
+          <button type="button" class="secondary" id="toggleC7"></button>
+        </div>
+        <div class="tools" id="maskTools">
+          <label class="field">臉部遮蔽大小<input type="range" id="maskSize" min="2" max="40" step="0.5"></label>
+          <label class="check slim"><input type="checkbox" id="peek"><span>暫時顯示臉部以便對位（報告仍會遮蔽）</span></label>
+        </div>
+      </div>
+    </div>
+    <div class="actions"><button type="button" class="secondary" id="retake">重新拍攝</button><button type="button" class="primary" id="confirmPoints">標點正確，下一步</button></div>
+  </section>
+
+  <!-- 5 報告 -->
+  <section id="s5" class="step" hidden>
+    <h2 tabindex="-1">報告卡</h2>
+    <p class="status" id="saveStatus" role="status"></p>
+    <div class="cards" id="cards"></div>
+    <div class="stack">
+      <button type="button" class="secondary" id="copyText">複製摘要文字</button>
+      <button type="button" class="primary" id="otherView"></button>
+      <button type="button" class="secondary" id="restart">重新檢測（下一位）</button>
+    </div>
+  </section>
+
+  <!-- 紀錄 -->
+  <section id="history" class="step" hidden>
+    <h2 tabindex="-1">過去紀錄</h2>
+    <p>只存在這台裝置的這個瀏覽器，滿 30 天後於下次開啟時刪除。清除瀏覽器資料也會一併刪除，重要報告請先下載。</p>
+    <label class="field">依代號篩選<input type="search" id="filter" autocomplete="off" placeholder="例如 P-001"></label>
+    <p class="status" id="historyStatus" role="status"></p>
+    <div id="compare" hidden></div>
+    <ul class="records" id="records"></ul>
+    <div class="actions"><button type="button" class="secondary" id="closeHistory">返回檢測</button><button type="button" class="danger" id="clearAll">全部清除</button></div>
+  </section>
+</main>
+
+<input type="file" id="file" accept="image/*" hidden>
+<dialog id="confirm"><p id="confirmText"></p><div class="actions"><button type="button" class="secondary" value="no">取消</button><button type="button" class="danger" value="yes">刪除</button></div></dialog>
+<div id="toast" role="status"></div>
+<noscript>請啟用 JavaScript 才能使用。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# 憑證與私鑰：絕不可上傳
+certs/
+*.pem
+*.key
+# 內部規格書
+doc/
+# 報告卡與測試照片
+姿勢量測_*.png
+*.jpg
+*.jpeg
+*.heic
+.DS_Store
+.claude/
+node_modules/
