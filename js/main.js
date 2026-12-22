@@ -1,7 +1,7 @@
-import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel, handsOnHips } from './geometry.js';
+import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel, handsOnHips, stickFigure, poseCheck, poseTemplate, moveSpeed } from './geometry.js';
 import { level, camera, grab, grabStable, loadImage } from './camera.js';
 import { detector } from './detector.js';
-import { drawScene, buildCard, summaryText, conditions, fmtDate, turnText, stance, VIEW, MODE } from './render.js';
+import { drawScene, drawStick, buildCard, summaryText, conditions, fmtDate, turnText, stance, VIEW, MODE } from './render.js';
 import { saveRecord, listRecords, deleteRecord, clearRecords, expiresAt } from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -137,8 +137,9 @@ let camError = null;
 function describeShoot() {
   const view = queue[0];
   $('shootTitle').textContent = `拍攝${VIEW[view]}（${MODE[info.mode]}）`;
-  $('shootGuide').textContent = view === 'pelvis' ? PELVIS_GUIDE : GUIDE[info.mode] + (queue.length > 1 ? '拍完正面後會自動倒數拍側面，不用再碰手機。' : view === 'side' ? '請受檢者側身，身體側面正對鏡頭。' : '');
-  $('shoot').textContent = queue.length > 1 ? '開始連拍（正面→側面）' : `拍攝${VIEW[view]}`;
+  $('shootGuide').textContent = view === 'pelvis' ? PELVIS_GUIDE : GUIDE[info.mode] + (queue.length > 1 ? '拍完正面後會接著拍側面，不用再碰手機。' : view === 'side' ? '請受檢者側身，身體側面正對鏡頭。' : '');
+  const how = option('delay') === 'auto' ? '自動拍攝' : '拍攝';
+  $('shoot').textContent = queue.length > 1 ? `開始${how}（正面→側面）` : `${how}${VIEW[view]}`;
 }
 async function enterCamera() {
   const mine = job;
@@ -147,6 +148,7 @@ async function enterCamera() {
   $('manualLevel').checked = false;
   $('shoot').disabled = true;
   describeShoot();
+  poseMsg('');
   $('camMsg').textContent = '正在開啟相機…';
   try {
     if (camError) { const e = camError; camError = null; throw e; }
@@ -157,6 +159,7 @@ async function enterCamera() {
     if (mine !== job) return;
     $('camMsg').textContent = '';
     camReady = true;
+    liveLoop(mine);
   } catch (e) {
     if (mine !== job) return;
     $('camMsg').textContent = e.message === 'insecure' ? '這個網址無法使用相機，請改用 HTTPS 網址開啟，或選擇現有照片。'
@@ -188,25 +191,100 @@ function overlay(big, small = '') { $('count').replaceChildren(...(big === '' ? 
 function setBusy(on) {
   busy = on;
   $('shoot').hidden = on; $('cancelShoot').hidden = !on;
+  $('forceShoot').hidden = true;
   $('shootOptions').hidden = on; $('upload').disabled = on;
 }
-function resetShoot() { shootId++; setBusy(false); overlay(''); }
+function resetShoot() { shootId++; live.paused = false; setBusy(false); overlay(''); }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const option = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+const when = () => (option('delay') === 'auto' ? 'auto' : +option('delay'));
+
+// 即時動作偵測：在相機畫面疊上範本與火柴人，姿勢符合且站定後才算 ready
+const HOLD_MS = 1000, LOST_MS = 800, MAX_SPEED = 0.3;
+const live = { okSince: 0, okAt: 0, paused: false, failed: false };
+const poseReady = () => live.okSince && performance.now() - live.okSince >= HOLD_MS;
+const poseLost = () => !live.okSince && performance.now() - live.okAt > LOST_MS; // 以偵測結果為準，偵測慢不算跑掉
+function poseMsg(text, ok = false) {
+  if ($('poseMsg').textContent !== text) $('poseMsg').textContent = text;
+  $('poseMsg').classList.toggle('ok', ok);
+}
+async function liveLoop(mine) {
+  const v = $('video'), small = document.createElement('canvas'), out = $('liveCanvas');
+  const ctx = out.getContext('2d'), sx = small.getContext('2d', { willReadFrequently: true });
+  let last = null;
+  Object.assign(live, { okSince: 0, okAt: 0, paused: false, failed: false });
+  const alive = () => mine === job && current === 2;
+  const template = () => {
+    const view = queue[0], w = out.width, h = out.height;
+    if (!view) return;
+    const t = poseTemplate(view, info.mode, w, h);
+    ctx.globalAlpha = 0.6;
+    drawStick(ctx, 1, stickFigure(view, t.points, t.limbs, { hipChecked: true }), '#38e1d3', 4);
+    ctx.globalAlpha = 1;
+  };
+  const size = () => {
+    const k = 1000 / Math.max(v.videoWidth, v.videoHeight), w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    if (out.width !== w || out.height !== h) { out.width = w; out.height = h; small.width = Math.round(w / 2); small.height = Math.round(h / 2); }
+    ctx.clearRect(0, 0, w, h);
+  };
+  while (alive() && !v.videoWidth) await pause(100);
+  if (!alive()) return;
+  size(); template();
+  if (!detector.ready) poseMsg('AI 載入中，完成後會自動偵測動作…');
+  try { await detector.load(); } catch (e) { console.error(e); live.failed = true; if (alive()) poseMsg('AI 無法使用，請改用倒數拍攝'); return; }
+  while (alive()) {
+    const t0 = performance.now(), view = queue[0];
+    if (live.paused || !view || !v.videoWidth) { last = null; await pause(100); continue; }
+    size();
+    sx.drawImage(v, 0, 0, small.width, small.height);
+    let f = null;
+    try { f = await detector.detect(small, view); } catch (e) { console.error(e); live.failed = true; if (alive()) { poseMsg('AI 無法使用，請改用倒數拍攝'); ctx.clearRect(0, 0, out.width, out.height); } return; }
+    if (!alive()) return;
+    let { ok, msg } = poseCheck(view, info.mode, f);
+    if (ok && last?.view === view && moveSpeed(last.points, f.points, (t0 - last.t) / 1000) > MAX_SPEED) { ok = false; msg = '姿勢正確，請站定不動'; }
+    if (ok) { live.okAt = performance.now(); live.okSince ||= live.okAt; } else live.okSince = 0;
+    if (!ok) template();
+    if (f) {
+      ctx.save(); ctx.scale(out.width / small.width, out.height / small.height);
+      drawStick(ctx, small.width / out.width, stickFigure(view, f.points, f.limbs, { uncertain: f.uncertain, hipChecked: true }), ok ? '#4be38a' : '#fff');
+      ctx.restore();
+    }
+    poseMsg(ok ? (readLevel() ? '姿勢正確，請保持不動' : '姿勢正確，但手機未水平') : msg, ok);
+    last = f && { view, points: f.points, t: t0 };
+    // 偵測會占用主執行緒，每次之後至少讓出同樣長的時間給畫面與按鈕
+    await pause(Math.max(120, performance.now() - t0));
+  }
+}
 const TURN_SECONDS = 10; // 正面拍完後，留給受檢者轉身的時間
 const RETRY_SECONDS = 5; // 身體偏轉時，留給受檢者轉正的時間
 
-/** first：前一次因身體偏轉而重拍時的影像。只自動重拍一次，最後採用偏轉較小的一張。 */
-async function capture(seconds, first = null) {
+/** seconds 為 'auto' 時，等姿勢符合範本才倒數 3 秒，途中姿勢跑掉就重新等待。first：前一次因身體偏轉而重拍時的影像。只自動重拍一次，最後採用偏轉較小的一張。 */
+async function capture(when, first = null) {
+  const auto = when === 'auto' && !live.failed;
+  let seconds = when === 'auto' ? 5 : when;
   const mine = job, id = ++shootId, alive = () => mine === job && id === shootId;
   setBusy(true);
   const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：請側身站定' : queue[0] === 'pelvis' ? '：雙手叉腰，請保持不動' : '：請保持不動'}`;
   const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] !== 'side' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : info.mode === 'sit' ? title.replace('站定', '坐定') : title;
+  live.paused = false;
+  if (auto) {
+    live.okSince = 0;
+    overlay('');
+    $('forceShoot').hidden = false;
+    while (!poseReady() || !readLevel()) {
+      await pause(100);
+      if (!alive()) return;
+      if (live.failed) { capture(5); return; }
+    }
+    $('forceShoot').hidden = true;
+    seconds = 3;
+  }
   for (let n = seconds; n > 0; n--) {
     overlay(n, label);
     if (n <= 3) beep(700, 120);
     await pause(1000);
     if (!alive()) return;
+    if (auto && poseLost()) { beep(400, 300); capture('auto'); return; }
   }
   // 倒數結束時若手機不水平，等它回正再拍，最多等 10 秒
   const until = performance.now() + 10000;
@@ -220,6 +298,7 @@ async function capture(seconds, first = null) {
     }
   }
   let got;
+  live.paused = true; // 錄影與檢查時不要同時做即時偵測
   if (option('how') === 'clip') {
     got = await grabStable($('video'), { alive, readLevel, onTick: (t) => overlay(Math.ceil(3 - t * 3), '錄影中，請保持不動') });
     if (!alive()) return;
@@ -243,7 +322,9 @@ async function capture(seconds, first = null) {
   }
   accept(got, true);
 }
-$('shoot').onclick = () => { initSound(); capture(+option('delay')); };
+$('shoot').onclick = () => { initSound(); capture(when()); };
+$('forceShoot').onclick = () => { initSound(); capture(5); };
+document.querySelectorAll('input[name=delay]').forEach((r) => { r.onchange = describeShoot; });
 $('cancelShoot').onclick = resetShoot;
 $('flip').onclick = () => { camera.facing = camera.facing === 'environment' ? 'user' : 'environment'; job++; stopCamera(); enterCamera(); };
 $('shootBack').onclick = () => {
@@ -273,7 +354,7 @@ function accept({ canvas, level: lv, found = null }, auto) {
   if (queue.length) {
     describeShoot();
     toast(`${VIEW[view]}已完成，接著${auto ? '拍攝' : '選擇'}${VIEW[queue[0]]}`);
-    if (auto) capture(TURN_SECONDS); else resetShoot();
+    if (auto) capture(when() === 'auto' ? 'auto' : TURN_SECONDS); else resetShoot();
     return;
   }
   todo.sort((a, b) => a.view.localeCompare(b.view));
@@ -430,7 +511,6 @@ function paint() {
   $('stick').checked = shot.stick;
   $('maskSize').value = (shot.mask.r / Math.max(w, h)) * 100;
 }
-$('pad').onclick = (e) => { const d = e.target.dataset.nudge; if (d) nudge(selected, d.split(',').map(Number)); };
 $('faceDir').onclick = () => { shot.facing *= -1; if (shot.source === 'ai') shot.source = 'adjusted'; updateMask(); paint(); };
 $('toggleC7').onclick = () => {
   const p = shot.points;

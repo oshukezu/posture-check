@@ -54,6 +54,7 @@ const mediapipe = {
       map = { earR: 8, earL: 7, shoulderR: 12, shoulderL: 11, hipR: 24, hipL: 23 };
       if ([27, 28].every((i) => inside(i) && vis(i) >= 0.6)) feet = { x: (pt(27).x + pt(28).x) / 2, y: (pt(27).y + pt(28).y) / 2 };
     } else if (view === 'pelvis') {
+      limbs = { ...side(1, 'R'), ...side(0, 'L') };
       map = { earR: 8, earL: 7, shoulderR: 12, shoulderL: 11, hipR: 24, hipL: 23, handR: 16, handL: 15 };
     } else {
       const left = vis(7) + vis(11) + vis(23) >= vis(8) + vis(12) + vis(24);
@@ -75,7 +76,7 @@ const mediapipe = {
     return {
       points,
       legs,
-      limbs: limbs ?? null,
+      limbs,
       feet,
       turn,
       facing,

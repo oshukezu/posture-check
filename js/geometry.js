@@ -110,6 +110,51 @@ export function stickFigure(view, p, limbs, { uncertain = [], hipChecked = false
   return { lines, head: { ...head, r: Math.max(dist(p.earR, p.earL) * 0.75, dist(p.shoulderR, p.shoulderL) * 0.24) } };
 }
 
+/**
+ * 拍攝畫面的即時動作檢查：f 為 detector.detect() 的結果。只檢查「有沒有照範本站好」，
+ * 不要求左右對稱或站直，否則會把受檢者原本的歪斜擋掉。
+ */
+export function poseCheck(view, mode, f) {
+  const no = (msg) => ({ ok: false, msg });
+  if (!f) return no('找不到人，請站到畫面中央');
+  const { points: p, limbs } = f;
+  if (f.turn?.back) return no('請面向鏡頭');
+  if (f.turn && !f.turn.ok) return no(view === 'side' ? '請轉成側身，側面正對鏡頭' : '身體請轉向正面');
+  if (f.uncertain.length) return no('身體被遮住或沒有完整入鏡');
+  if (mode === 'stand' && view !== 'pelvis' && !(view === 'front' ? f.feet : f.legs)) return no('請退後，讓頭到腳都入鏡');
+  if (view === 'pelvis') return handsOnHips(p) ? { ok: true, msg: '' } : no('請雙手叉腰，虎口貼住骨盆上緣');
+  if (view === 'front' && mode === 'stand') {
+    const hip = (p.hipR.y + p.hipL.y) / 2, torso = hip - (p.shoulderR.y + p.shoulderL.y) / 2;
+    if ([limbs.wristR, limbs.wristL].some((q) => q.sure && q.y < hip - torso * 0.15)) return no('雙手請自然下垂');
+  }
+  return { ok: true, msg: '' };
+}
+/** 兩次偵測之間肩、髖的平均移動速度，以每秒幾個軀幹長表示。 */
+export function moveSpeed(a, b, seconds) {
+  const keys = Object.keys(b).filter((k) => /^(shoulder|hip)/.test(k) && a[k]);
+  const d = keys.reduce((s, k) => s + Math.hypot(a[k].x - b[k].x, a[k].y - b[k].y), 0) / keys.length;
+  const s = b.shoulder ?? mid(b.shoulderR, b.shoulderL), h = b.hip ?? mid(b.hipR, b.hipL);
+  return d / Math.max(1, Math.hypot(s.x - h.x, s.y - h.y)) / seconds;
+}
+/** 拍照範本：以畫面高度為單位的標準姿勢，格式與 detect() 的 points、limbs 相同。 */
+export function poseTemplate(view, mode, w, h) {
+  const at = (dx, y) => ({ x: w / 2 + dx * h * 0.86, y: h * (0.07 + y * 0.86), sure: true });
+  const sit = mode === 'sit';
+  if (view === 'side') return {
+    points: { ear: at(0.01, 0.07), shoulder: at(0, 0.18), hip: at(0, 0.48) },
+    limbs: { elbow: at(-0.03, 0.33), wrist: at(0.03, 0.46), knee: sit ? at(0.2, 0.5) : at(0, 0.72), ankle: sit ? at(0.2, 0.74) : at(0, 0.95) },
+  };
+  const points = {}, limbs = {}, akimbo = view === 'pelvis';
+  for (const [k, s] of [['R', -1], ['L', 1]]) {
+    Object.assign(points, { ['ear' + k]: at(s * 0.04, 0.07), ['shoulder' + k]: at(s * 0.105, 0.18), ['hip' + k]: at(s * 0.055, 0.48) });
+    Object.assign(limbs, {
+      ['elbow' + k]: akimbo ? at(s * 0.2, 0.33) : at(s * 0.125, 0.34), ['wrist' + k]: akimbo ? at(s * 0.09, 0.42) : at(s * 0.13, 0.49),
+      ['knee' + k]: at(s * (sit ? 0.075 : 0.06), sit ? 0.56 : 0.72), ['ankle' + k]: at(s * (sit ? 0.075 : 0.06), sit ? 0.8 : 0.95),
+    });
+  }
+  return { points, limbs };
+}
+
 const num = (v) => `${Math.abs(v).toFixed(1)}°`;
 const isZero = (v) => Math.abs(v) < 0.05;
 
