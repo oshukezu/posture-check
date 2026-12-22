@@ -7,19 +7,18 @@ export const level = {
   get needsPermission() { return this.supported && typeof DeviceOrientationEvent.requestPermission === 'function'; },
   async start() {
     if (!this.supported) return false;
+    if (this.listening) return true;
     if (this.needsPermission && (await DeviceOrientationEvent.requestPermission()) !== 'granted') return false;
-    if (!this.listening) {
-      this.listening = true;
-      addEventListener('deviceorientation', (e) => {
-        if (e.beta == null || e.gamma == null) return;
-        const raw = cameraLevel(e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0);
-        // 輕度平滑以減少手震跳動；停頓過久則重新開始
-        const k = this.current && performance.now() - this.last < 500 ? 0.3 : 1;
-        const mix = (a, b) => (Math.abs(b - a) > 20 ? b : a + (b - a) * k);
-        this.current = k === 1 ? raw : { pitch: mix(this.current.pitch, raw.pitch), roll: mix(this.current.roll, raw.roll) };
-        this.last = performance.now();
-      });
-    }
+    this.listening = true;
+    addEventListener('deviceorientation', (e) => {
+      if (e.beta == null || e.gamma == null) return;
+      const raw = cameraLevel(e.beta, e.gamma, screen.orientation?.angle ?? window.orientation ?? 0);
+      // 輕度平滑以減少手震跳動；停頓過久則重新開始
+      const k = this.current && performance.now() - this.last < 500 ? 0.3 : 1;
+      const mix = (a, b) => (Math.abs(b - a) > 20 ? b : a + (b - a) * k);
+      this.current = k === 1 ? raw : { pitch: mix(this.current.pitch, raw.pitch), roll: mix(this.current.roll, raw.roll) };
+      this.last = performance.now();
+    });
     return true;
   },
   /** 感測器停止回報超過 1 秒即視為無讀數 */
@@ -29,7 +28,10 @@ export const level = {
 // ── 相機 ──
 export const camera = {
   stream: null, facing: 'environment', ticket: 0,
-  async start(video) {
+  get live() { return !!this.stream?.getVideoTracks().some((t) => t.readyState === 'live'); },
+  /** 取得相機權限並開啟鏡頭；已開啟時直接沿用。 */
+  async open() {
+    if (this.live) return true;
     this.stop();
     const ticket = this.ticket;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('insecure');
@@ -40,8 +42,6 @@ export const camera = {
     // 等待授權期間若已離開此步驟，立即關閉鏡頭
     if (ticket !== this.ticket) { stream.getTracks().forEach((t) => t.stop()); return false; }
     this.stream = stream;
-    video.srcObject = stream;
-    await video.play();
     return true;
   },
   stop() {
@@ -61,7 +61,7 @@ export function toCanvas(src, w, h) {
 }
 export const grab = (video) => toCanvas(video, video.videoWidth, video.videoHeight);
 
-/** 觀察 3 秒，於中段挑出前後變化最小的影格。不錄製或保存影片。 */
+/** 觀察 3 秒，於中段的水平影格中挑出前後變化最小者；沒有水平影格則回傳 null。不錄製或保存影片。 */
 export async function grabStable(video, { onTick, alive, readLevel }) {
   const small = document.createElement('canvas');
   small.width = 48; small.height = 48;
@@ -78,12 +78,13 @@ export async function grabStable(video, { onTick, alive, readLevel }) {
     if (prev && t > 800 && t < 2300) {
       let diff = 0;
       for (let i = 0; i < d.length; i += 4) diff += Math.abs(d[i] - prev[i]) + Math.abs(d[i + 1] - prev[i + 1]);
-      if (!best || diff < best.diff) best = { diff, canvas: grab(video), level: readLevel() };
+      const lv = readLevel();
+      if (lv && (!best || diff < best.diff)) best = { diff, canvas: grab(video), level: lv };
     }
     prev = d;
     await new Promise((r) => setTimeout(r, 100));
   }
-  return best ?? { canvas: grab(video), level: readLevel() };
+  return best;
 }
 
 export async function loadImage(file) {
