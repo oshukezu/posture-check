@@ -9,8 +9,10 @@ export const POINTS = {
     ['shoulderR', '右肩峰'], ['shoulderL', '左肩峰'],
     ['hipR', '右髖'], ['hipL', '左髖'],
   ],
-  side: [['ear', '耳垂'], ['shoulder', '肩峰'], ['hip', '髖關節'], ['c7', 'C7']],
+  side: [['ear', '耳垂'], ['shoulder', '肩峰'], ['hip', '髖關節'], ['c7', 'C7'], ['knee', '膝'], ['ankle', '踝'], ['toe', '足尖']],
 };
+
+export const LEGS = ['knee', 'ankle', 'toe'];
 
 export function defaultPoints(view, w, h) {
   const p = (x, y) => ({ x: x * w, y: y * h });
@@ -33,6 +35,28 @@ export function lean(lower, upper, facing) {
 /** 頭頸角 CVA：C7→耳連線與水平線夾角；數值越小代表頭部越前移。 */
 export function cva(c7, ear, facing) {
   return deg(Math.atan2(c7.y - ear.y, facing * (ear.x - c7.x)));
+}
+
+/** 以 b 為頂點的夾角，0–180°。 */
+export function jointAngle(a, b, c) {
+  const u = [a.x - b.x, a.y - b.y], v = [c.x - b.x, c.y - b.y];
+  return deg(Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])));
+}
+/** mid 位於 top→bottom 連線的前方為正、後方為負。 */
+const forwardOf = (top, mid, bottom, facing) =>
+  -facing * ((bottom.x - top.x) * (mid.y - top.y) - (bottom.y - top.y) * (mid.x - top.x));
+
+/** 身體偏轉超過此角度就提醒。只是 AI 粗估，用來提示重拍，不用來修正量測值。 */
+export const TURN_LIMIT = 20;
+/**
+ * 由 3D 估計座標（公尺，z 為深度）判斷身體是否正對或正側對鏡頭。
+ * 以雙肩與雙髖「右→左」向量的合計方向計算。
+ */
+export function bodyTurn(view, { shoulderL, shoulderR, hipL, hipR }) {
+  const dx = shoulderL.x - shoulderR.x + hipL.x - hipR.x, dz = shoulderL.z - shoulderR.z + hipL.z - hipR.z;
+  const a = deg(Math.atan2(Math.abs(dz), Math.abs(dx))); // 0＝正對，90＝正側
+  const off = view === 'front' ? a : 90 - a, back = view === 'front' && dx < 0 && a < 70;
+  return { deg: off, back, ok: !back && off <= TURN_LIMIT };
 }
 
 const num = (v) => `${Math.abs(v).toFixed(1)}°`;
@@ -59,8 +83,20 @@ export function metrics(view, p, facing = 1) {
     const c = cva(p.c7, p.ear, facing);
     out.push({ ...m('cva', '頭頸角 CVA（耳–C7）', c, '越小代表頭部越前移'), text: `${c.toFixed(1)}°` });
   }
+  if (LEGS.every((k) => p[k])) {
+    const straight = (v) => v >= 179.5;
+    const h = jointAngle(p.shoulder, p.hip, p.knee), k = jointAngle(p.hip, p.knee, p.ankle), f = jointAngle(p.knee, p.ankle, p.toe);
+    const leg = (key, label, joint, v, direction) => ({ ...m(key, label, v, direction), leg: joint });
+    out.push(
+      leg('hipJoint', '髖關節角', '髖', h, straight(h) ? '伸直' : forwardOf(p.shoulder, p.hip, p.knee, facing) < 0 ? '彎曲' : '伸展'),
+      leg('kneeJoint', '膝關節角', '膝', k, straight(k) ? '伸直' : forwardOf(p.hip, p.knee, p.ankle, facing) > 0 ? '彎曲' : '膝部偏後'),
+      leg('ankleJoint', '踝關節角', '踝', f, ''),
+    );
+  }
   return out;
 }
+/** 數值加方向的單行文字；CVA 的說明不屬於方向，故略過。 */
+export const metricText = (m) => (m.direction && m.key !== 'cva' ? `${m.text} ${m.direction}` : m.text);
 
 /** 依標點估計需遮蔽的頭部圓形範圍。 */
 export function autoMask(view, p, facing = 1) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask } from '../app/js/geometry.js';
+import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn } from '../app/js/geometry.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 
 test('受檢者左肩較高為正值', () => {
@@ -36,4 +36,25 @@ test('遮蔽範圍涵蓋雙耳', () => {
   const p = { earR: { x: 40, y: 50 }, earL: { x: 60, y: 50 }, shoulderR: { x: 20, y: 80 }, shoulderL: { x: 80, y: 80 } };
   const k = autoMask('front', p);
   assert.ok(Math.hypot(k.x - 40, k.y - 50) < k.r);
+});
+test('關節角：站直、彎曲與膝部偏後', () => {
+  const side = (o) => ({ ear: { x: 0, y: -60 }, shoulder: { x: 0, y: -50 }, hip: { x: 0, y: 0 }, knee: { x: 0, y: 40 }, ankle: { x: 0, y: 80 }, toe: { x: 15, y: 80 }, ...o });
+  const legs = (p, f = 1) => metrics('side', p, f).filter((m) => m.leg).map((m) => [m.value, m.direction]);
+  assert.deepEqual(legs(side()), [[180, '伸直'], [180, '伸直'], [90, '']]);
+  assert.equal(legs(side({ knee: { x: 5, y: 40 } }))[1][1], '彎曲');
+  assert.equal(legs(side({ knee: { x: -5, y: 40 } }))[1][1], '膝部偏後');
+  assert.equal(legs(side({ knee: { x: -5, y: 40 } }), -1)[1][1], '彎曲');
+  const sit = side({ knee: { x: 40, y: 0 }, ankle: { x: 40, y: 40 }, toe: { x: 55, y: 40 } });
+  assert.deepEqual(legs(sit), [[90, '彎曲'], [90, '彎曲'], [90, '']]);
+  assert.equal(metrics('side', { ear: { x: 0, y: 0 }, shoulder: { x: 0, y: 1 }, hip: { x: 0, y: 2 } }).length, 2);
+});
+test('身體方向', () => {
+  // 受檢者向左或向右轉 a 度；0＝正對鏡頭
+  const body = (a) => { const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180); return { shoulderL: { x: c * 0.2, z: s * 0.2 }, shoulderR: { x: -c * 0.2, z: -s * 0.2 }, hipL: { x: c * 0.1, z: s * 0.1 }, hipR: { x: -c * 0.1, z: -s * 0.1 } }; };
+  near(bodyTurn('front', body(30)).deg, 30);
+  assert.equal(bodyTurn('front', body(-15)).ok, true);
+  assert.equal(bodyTurn('front', body(30)).ok, false);
+  assert.equal(bodyTurn('front', body(180)).back, true);
+  for (const a of [90, -90, 100, 75]) assert.equal(bodyTurn('side', body(a)).ok, true);
+  near(bodyTurn('side', body(45)).deg, 45);
 });
