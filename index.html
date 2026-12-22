@@ -112,9 +112,12 @@
           <button type="button" class="secondary" id="toggleC7"></button>
           <button type="button" class="secondary" id="toggleLegs"></button>
         </div>
+        <div class="tools" id="stickTools">
+          <label class="check slim"><input type="checkbox" id="stick"><span>顯示火柴人（報告也會顯示）。虛線為推測位置；髖部要左右都移動確認過才會變實線。</span></label>
+        </div>
         <div class="tools" id="maskTools">
           <label class="field">臉部遮蔽大小<input type="range" id="maskSize" min="2" max="40" step="0.5"></label>
-          <label class="check slim"><input type="checkbox" id="peek"><span>暫時顯示臉部以便對位（報告仍會遮蔽）</span></label>
+          <label class="check slim"><input type="checkbox" id="peek"><span>一直顯示臉部（選取耳垂或 C7 時會自動顯示；報告仍會遮蔽）</span></label>
         </div>
       </div>
     </div>
@@ -129,6 +132,7 @@
     <div class="stack">
       <button type="button" class="secondary" id="copyText">複製摘要文字</button>
       <button type="button" class="primary" id="otherView"></button>
+      <button type="button" class="secondary" id="pelvisView">加拍骨盆定位（手叉腰）</button>
       <button type="button" class="secondary" id="restart">重新檢測（下一位）</button>
     </div>
   </section>

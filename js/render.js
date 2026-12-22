@@ -1,8 +1,8 @@
-import { metrics, POINTS, LEGS } from './geometry.js';
+import { metrics, bodySway, stickFigure, POINTS, LEGS } from './geometry.js';
 
 const FONT = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif';
 const INK = '#14272b', MUTED = '#54686c', ACCENT = '#0b6e69', LINE = '#ffd23f', PLUMB = '#38e1d3';
-export const VIEW = { front: '正面', side: '側面' };
+export const VIEW = { front: '正面', side: '側面', pelvis: '骨盆定位' };
 export const MODE = { stand: '站姿', sit: '坐姿' };
 export const DISCLAIMER = '本圖為姿勢影像紀錄與角度量測輔助，僅供參考，非醫療診斷。量測值受拍攝距離、鏡頭高度、水平校準、穿著與當下姿勢影響，可能有誤差；最終評估須由執業醫師綜合判定。';
 
@@ -21,12 +21,18 @@ function drawMask(ctx, img, { x, y, r }) {
   ctx.restore();
 }
 
-/** 以影像像素座標繪製照片、格線、連線與標點。 */
-export function drawScene(ctx, shot, { blur, dots = true }) {
+/** 以影像像素座標繪製照片、格線、連線與標點。maskOutline：未遮蔽時改畫遮蔽範圍的外框。 */
+export function drawScene(ctx, shot, { blur, dots = true, maskOutline = false }) {
   const { canvas: img, points: p, view, mask } = shot;
   const w = img.width, h = img.height, u = Math.max(w, h) / 1000;
   ctx.drawImage(img, 0, 0);
   if (blur) drawMask(ctx, img, mask);
+  else if (maskOutline) {
+    ctx.save();
+    ctx.setLineDash([8 * u, 8 * u]); ctx.lineWidth = 2 * u; ctx.strokeStyle = '#fff';
+    ctx.beginPath(); ctx.arc(mask.x, mask.y, mask.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.lineWidth = Math.max(1, u);
   ctx.strokeStyle = 'rgba(255,255,255,.28)';
@@ -44,7 +50,21 @@ export function drawScene(ctx, shot, { blur, dots = true }) {
     }
     ctx.setLineDash([]);
   };
-  if (view === 'front') {
+  if (shot.stick && shot.limbs) {
+    const { lines, head } = stickFigure(view, p, shot.limbs, shot);
+    ctx.lineCap = 'round';
+    for (const [a, b, sure] of lines) seg(a, b, '#fff', 5, sure ? [] : [7, 11]);
+    ctx.lineCap = 'butt';
+    for (const [c, k] of [['rgba(0,0,0,.55)', 7], ['#fff', 5]]) {
+      ctx.strokeStyle = c; ctx.lineWidth = k * u;
+      ctx.beginPath(); ctx.arc(head.x, head.y, head.r, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  if (view === 'pelvis') {
+    const a = p.handR, b = p.handL, my = (a.y + b.y) / 2, pad = Math.abs(b.x - a.x) * 0.35;
+    seg({ x: Math.min(a.x, b.x) - pad, y: my }, { x: Math.max(a.x, b.x) + pad, y: my }, PLUMB, 1.5, [6, 6]);
+    seg(a, b, LINE, 3.5);
+  } else if (view === 'front') {
     const cx = (p.hipL.x + p.hipR.x) / 2;
     seg({ x: cx, y: 0 }, { x: cx, y: h }, PLUMB, 2, [12, 8]);
     for (const k of ['ear', 'shoulder', 'hip']) {
@@ -96,10 +116,18 @@ export function levelText(l) {
 }
 /** 角度取 5° 為單位，避免讓粗估值看起來很精確。 */
 export function turnText(shot) {
-  const t = shot.turn, want = shot.view === 'front' ? '正對' : '正側對';
+  const t = shot.turn, want = shot.view !== 'side' ? '正對' : '正側對';
   if (!t) return '未評估';
   if (t.back) return '可能背對鏡頭（AI 粗估）';
   return t.ok ? `大致${want}鏡頭（AI 粗估）` : `可能偏離${want}約 ${Math.round(t.deg / 5) * 5}°（AI 粗估）`;
+}
+/** 正面站姿的歪斜檢查；不適用時為 null。左右以受檢者為準。 */
+export function stance(shot, info) {
+  if (shot.view !== 'front' || info.mode !== 'stand') return null;
+  if (shot.source === 'manual') return { ok: true, text: '未評估' };
+  if (!shot.feet) return { ok: false, text: '雙腳未完整入鏡，無法評估' };
+  const s = bodySway(shot.points, shot.feet), side = s.deg > 0 ? '左' : '右';
+  return s.ok ? { ok: true, text: '大致直立（AI 粗估）' } : { ok: false, sway: true, text: `全身偏向${side}側約 ${Math.round(Math.abs(s.deg))}°（AI 粗估）` };
 }
 export function conditions(shot, info) {
   return [
@@ -108,7 +136,9 @@ export function conditions(shot, info) {
     ['模式／視角', `${MODE[info.mode]}／${VIEW[shot.view]}`],
     ['水平校準', levelText(shot.level)],
     ['身體方向', turnText(shot)],
+    ...(stance(shot, info) ? [['站姿歪斜', stance(shot, info).text]] : []),
     ['標點方式', { ai: 'AI 標點，人員確認', adjusted: 'AI 標點，人工調整', manual: '人工標點' }[shot.source]],
+    ...(shot.stick && shot.limbs ? [['火柴人（白線）', '虛線為推測位置，僅供輔助顯示']] : []),
     ['臉部遮蔽', info.blur ? '是' : '否'],
     ...(info.note ? [['備註', info.note]] : []),
   ];
