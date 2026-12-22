@@ -21,6 +21,25 @@ function drawMask(ctx, img, { x, y, r }) {
   ctx.restore();
 }
 
+function line(ctx, u, a, b, color, width, dash = []) {
+  ctx.setLineDash(dash.map((d) => d * u));
+  for (const [c, k] of [['rgba(0,0,0,.55)', width + 2], [color, width]]) {
+    ctx.strokeStyle = c; ctx.lineWidth = k * u;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+/** 火柴人；推測的線段畫成虛線。 */
+export function drawStick(ctx, u, { lines, head }, color = '#fff', width = 5) {
+  ctx.lineCap = 'round';
+  for (const [a, b, sure] of lines) line(ctx, u, a, b, color, width, sure ? [] : [7, 11]);
+  ctx.lineCap = 'butt';
+  for (const [c, k] of [['rgba(0,0,0,.55)', width + 2], [color, width]]) {
+    ctx.strokeStyle = c; ctx.lineWidth = k * u;
+    ctx.beginPath(); ctx.arc(head.x, head.y, head.r, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
 /** 以影像像素座標繪製照片、格線、連線與標點。maskOutline：未遮蔽時改畫遮蔽範圍的外框。 */
 export function drawScene(ctx, shot, { blur, dots = true, maskOutline = false }) {
   const { canvas: img, points: p, view, mask } = shot;
@@ -42,24 +61,8 @@ export function drawScene(ctx, shot, { blur, dots = true, maskOutline = false })
   for (let y = step; y < h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
   ctx.stroke();
 
-  const seg = (a, b, color, width, dash = []) => {
-    ctx.setLineDash(dash.map((d) => d * u));
-    for (const [c, k] of [['rgba(0,0,0,.55)', width + 2], [color, width]]) {
-      ctx.strokeStyle = c; ctx.lineWidth = k * u;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  };
-  if (shot.stick && shot.limbs) {
-    const { lines, head } = stickFigure(view, p, shot.limbs, shot);
-    ctx.lineCap = 'round';
-    for (const [a, b, sure] of lines) seg(a, b, '#fff', 5, sure ? [] : [7, 11]);
-    ctx.lineCap = 'butt';
-    for (const [c, k] of [['rgba(0,0,0,.55)', 7], ['#fff', 5]]) {
-      ctx.strokeStyle = c; ctx.lineWidth = k * u;
-      ctx.beginPath(); ctx.arc(head.x, head.y, head.r, 0, Math.PI * 2); ctx.stroke();
-    }
-  }
+  const seg = (...a) => line(ctx, u, ...a);
+  if (shot.stick && shot.limbs) drawStick(ctx, u, stickFigure(view, p, shot.limbs, shot));
   if (view === 'pelvis') {
     const a = p.handR, b = p.handL, my = (a.y + b.y) / 2, pad = Math.abs(b.x - a.x) * 0.35;
     seg({ x: Math.min(a.x, b.x) - pad, y: my }, { x: Math.max(a.x, b.x) + pad, y: my }, PLUMB, 1.5, [6, 6]);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn, bodySway, stickFigure, handsOnHips, defaultPoints } from '../app/js/geometry.js';
+import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn, bodySway, stickFigure, handsOnHips, defaultPoints, poseCheck, poseTemplate, moveSpeed } from '../app/js/geometry.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 
 test('受檢者左肩較高為正值', () => {
@@ -91,4 +91,26 @@ test('骨盆定位：只量雙手連線，並辨識雙手垂放', () => {
   assert.equal(metrics('pelvis', { ...p, handL: { ...p.handL, y: p.handL.y - 30 } })[0].direction, '左側較高');
   assert.equal(handsOnHips({ ...p, handR: { ...p.handR, y: p.hipR.y + 200 } }), false);
   assert.ok(autoMask('pelvis', p).r > 0);
+});
+test('即時動作檢查', () => {
+  const found = (view, mode, o = {}) => {
+    const t = poseTemplate(view, mode, 600, 1000), { limbs: l, points: p } = t;
+    if (view === 'pelvis') Object.assign(p, { handR: l.wristR, handL: l.wristL });
+    return { points: p, limbs: l, uncertain: [], turn: { ok: true }, feet: {}, legs: {}, ...o };
+  };
+  // 範本本身必須通過檢查
+  for (const v of ['front', 'side', 'pelvis']) for (const m of ['stand', 'sit']) assert.equal(poseCheck(v, m, found(v, m)).ok, true, `${v} ${m}`);
+  assert.equal(poseCheck('front', 'stand', null).ok, false);
+  assert.match(poseCheck('front', 'stand', found('front', 'stand', { feet: null })).msg, /退後/);
+  assert.equal(poseCheck('front', 'sit', found('front', 'sit', { feet: null })).ok, true);
+  assert.match(poseCheck('side', 'stand', found('side', 'stand', { turn: { ok: false } })).msg, /側身/);
+  assert.match(poseCheck('front', 'stand', found('pelvis', 'stand')).msg, /下垂/);
+  const down = found('front', 'stand');
+  Object.assign(down.points, { handR: { x: 0, y: 700 }, handL: { x: 0, y: 700 } });
+  assert.match(poseCheck('pelvis', 'stand', down).msg, /叉腰/);
+});
+test('移動速度以軀幹長為單位', () => {
+  const a = poseTemplate('front', 'stand', 600, 1000).points, torso = a.hipR.y - a.shoulderR.y;
+  const b = Object.fromEntries(Object.entries(a).map(([k, q]) => [k, { x: q.x + torso, y: q.y }]));
+  near(moveSpeed(a, a, 1), 0); near(moveSpeed(a, b, 2), 0.5);
 });

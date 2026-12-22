@@ -64,7 +64,9 @@
     <h2 tabindex="-1" id="shootTitle">拍攝</h2>
     <div class="stage" id="camStage">
       <video id="video" playsinline muted></video>
-      <div class="guides" aria-hidden="true"><i class="plumb"></i><i class="hline sh"></i><i class="hline hp"></i></div>
+      <div class="guides" aria-hidden="true"><i class="plumb"></i></div>
+      <canvas id="liveCanvas" aria-hidden="true"></canvas>
+      <p class="pose-msg" id="poseMsg" role="status"></p>
       <span class="chip" id="liveLevel"></span>
       <div class="gauge" id="gauge" aria-hidden="true" hidden><i class="target"></i><i class="bubble" id="bubble"></i></div>
       <div class="count" id="count" role="status"></div>
@@ -73,12 +75,14 @@
     <label class="check" id="manualBox" hidden><input type="checkbox" id="manualLevel"><span>讀不到水平儀。已確認裝置固定且水平</span></label>
     <button type="button" class="primary wide" id="shoot" disabled>拍攝</button>
     <button type="button" class="secondary wide" id="cancelShoot" hidden>取消倒數</button>
+    <button type="button" class="secondary wide" id="forceShoot" hidden>不等動作，5 秒後直接拍</button>
     <p id="shootGuide"></p>
     <details class="more" id="shootOptions"><summary>拍攝選項</summary>
-      <fieldset class="seg"><legend>倒數</legend>
-        <label><input type="radio" name="delay" value="3"><span>3 秒</span></label>
-        <label><input type="radio" name="delay" value="5" checked><span>5 秒</span></label>
-        <label><input type="radio" name="delay" value="10"><span>10 秒</span></label>
+      <fieldset class="seg"><legend>拍攝時機</legend>
+        <label><input type="radio" name="delay" value="auto" checked><span>自動偵測<small>站好就拍</small></span></label>
+        <label><input type="radio" name="delay" value="3"><span>倒數 3 秒</span></label>
+        <label><input type="radio" name="delay" value="5"><span>倒數 5 秒</span></label>
+        <label><input type="radio" name="delay" value="10"><span>倒數 10 秒</span></label>
       </fieldset>
       <fieldset class="seg"><legend>方式</legend>
         <label><input type="radio" name="how" value="photo" checked><span>拍照</span></label>
@@ -101,11 +105,8 @@
       <div class="panel">
         <dl class="metrics" id="metrics"></dl>
         <div class="tools">
-          <p class="label">選擇標點後可拖曳，或用箭頭微調</p>
+          <p class="label">在照片上拖曳標點，放大鏡會顯示細節</p>
           <div class="chips" id="pointChips"></div>
-          <div class="pad" id="pad" role="group" aria-label="微調選取的標點">
-            <button type="button" data-nudge="-1,0" aria-label="向左">←</button><button type="button" data-nudge="0,-1" aria-label="向上">↑</button><button type="button" data-nudge="0,1" aria-label="向下">↓</button><button type="button" data-nudge="1,0" aria-label="向右">→</button>
-          </div>
         </div>
         <div class="tools" id="sideTools">
           <button type="button" class="secondary" id="faceDir"></button>
