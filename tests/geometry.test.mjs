@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn, bodySway, stickFigure, handsOnHips, defaultPoints, poseCheck, poseTemplate, moveSpeed } from '../app/js/geometry.js';
+import { tilt, lean, cva, metrics, cameraLevel, isLevel, autoMask, bodyTurn, bodySway, stickFigure, handsOnHips, handAtHip, defaultPoints, poseCheck, poseTemplate, moveSpeed } from '../app/js/geometry.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 
 test('受檢者左肩較高為正值', () => {
   near(tilt({ x: 100, y: 200 }, { x: 200, y: 100 }), 45);
   near(tilt({ x: 100, y: 100 }, { x: 200, y: 200 }), -45);
-  const p = { earR: { x: 0, y: 10 }, earL: { x: 100, y: 0 }, shoulderR: { x: 0, y: 0 }, shoulderL: { x: 100, y: 10 }, hipR: { x: 0, y: 80 }, hipL: { x: 100, y: 80 } };
+  const p = { earR: { x: 0, y: 10 }, earL: { x: 100, y: 0 }, shoulderR: { x: 0, y: 0 }, shoulderL: { x: 100, y: 10 }, handR: { x: 0, y: 80 }, handL: { x: 100, y: 80 } };
   assert.deepEqual(metrics('front', p).map((m) => m.direction), ['右側較高', '水平', '向右側傾', '垂直']);
 });
 test('前傾方向不受面向左右影響', () => {
@@ -59,7 +59,7 @@ test('身體方向', () => {
   near(bodyTurn('side', body(45)).deg, 45);
 });
 test('正面側傾：畫面右側為受檢者左側', () => {
-  const p = (dx) => ({ earR: { x: 40, y: 0 }, earL: { x: 60, y: 0 }, shoulderR: { x: 30 + dx, y: 20 }, shoulderL: { x: 70 + dx, y: 20 }, hipR: { x: 40, y: 60 }, hipL: { x: 60, y: 60 } });
+  const p = (dx) => ({ earR: { x: 40, y: 0 }, earL: { x: 60, y: 0 }, shoulderR: { x: 30 + dx, y: 20 }, shoulderL: { x: 70 + dx, y: 20 }, hipR: { x: 40, y: 60 }, hipL: { x: 60, y: 60 }, handR: { x: 35, y: 60 }, handL: { x: 65, y: 60 } });
   const trunk = (dx) => metrics('front', p(dx)).find((m) => m.key === 'trunkSide');
   assert.deepEqual([trunk(40).value, trunk(40).direction], [45, '向左側傾']);
   assert.equal(trunk(-10).direction, '向右側傾');
@@ -70,10 +70,10 @@ test('正面側傾：畫面右側為受檢者左側', () => {
 });
 test('火柴人：髖部未確認或關節看不清楚時為推測', () => {
   const at = (x, y, sure = true) => ({ x, y, sure });
-  const p = { earR: at(40, 0), earL: at(60, 0), shoulderR: at(30, 20), shoulderL: at(70, 20), hipR: at(40, 60), hipL: at(60, 60) };
+  const p = { earR: at(40, 0), earL: at(60, 0), shoulderR: at(30, 20), shoulderL: at(70, 20), hipR: at(40, 60), hipL: at(60, 60), handR: at(35, 50), handL: at(65, 50) };
   const limbs = { elbowR: at(25, 40), wristR: at(25, 60, false), elbowL: at(75, 40), wristL: at(75, 60), kneeR: at(40, 90), ankleR: at(40, 120), kneeL: at(60, 90), ankleL: at(60, 120) };
   const sure = (a, b, o) => stickFigure('front', p, limbs, o).lines.find(([s, e]) => s === a && e === b)[2];
-  assert.equal(stickFigure('front', p, limbs).lines.length, 12);
+  assert.equal(stickFigure('front', p, limbs).lines.length, 13);
   assert.equal(sure(p.hipR, p.hipL), false);
   assert.equal(sure(p.hipR, p.hipL, { hipChecked: true }), true);
   assert.equal(sure(p.shoulderR, limbs.elbowR), true);
@@ -84,33 +84,38 @@ test('火柴人：側面的腿沿用人工標點', () => {
   const { lines } = stickFigure('side', p, { knee: { x: 1, y: 90, sure: true }, ankle: { x: 1, y: 120, sure: true } });
   assert.ok(lines.some(([, e]) => e.x === 9) && !lines.some(([, e]) => e.x === 1 && e.y === 90));
 });
-test('骨盆定位：只量雙手連線，並辨識雙手垂放', () => {
-  const p = defaultPoints('pelvis', 1000, 2000);
-  assert.deepEqual(metrics('pelvis', p).map((m) => m.key), ['crest']);
+test('正面叉腰：骨盆取雙手連線，並辨識垂放與交握', () => {
+  const p = defaultPoints('front', 1000, 2000);
+  const crest = (q) => metrics('front', q).find((m) => m.key === 'crest').direction;
+  assert.equal(crest(p), '水平');
+  assert.equal(crest({ ...p, handL: { ...p.handL, y: p.handL.y - 30 } }), '左側較高');
   assert.equal(handsOnHips(p), true);
-  assert.equal(metrics('pelvis', { ...p, handL: { ...p.handL, y: p.handL.y - 30 } })[0].direction, '左側較高');
   assert.equal(handsOnHips({ ...p, handR: { ...p.handR, y: p.hipR.y + 200 } }), false);
-  assert.ok(autoMask('pelvis', p).r > 0);
+  assert.equal(handsOnHips({ ...p, handR: { x: 490, y: p.handR.y }, handL: { x: 510, y: p.handL.y } }), false);
+});
+test('側面手貼髖側', () => {
+  const p = { shoulder: { x: 0, y: 0 }, hip: { x: 0, y: 100 } }, elbow = { x: -5, y: 50 };
+  assert.equal(handAtHip(p, elbow, { x: 0, y: 95 }, { x: 0, y: 105 }), true);
+  assert.equal(handAtHip(p, elbow, { x: 0, y: 130 }, { x: 0, y: 145 }), false); // 手太低
+  assert.equal(handAtHip(p, elbow, { x: 40, y: 90 }, { x: 45, y: 95 }), false); // 手在身前
+  assert.equal(handAtHip(p, { x: -50, y: 50 }, { x: 0, y: 90 }, { x: 5, y: 90 }), false); // 叉腰
 });
 test('即時動作檢查', () => {
-  const found = (view, mode, o = {}) => {
-    const t = poseTemplate(view, mode, 600, 1000), { limbs: l, points: p } = t;
-    if (view === 'pelvis') Object.assign(p, { handR: l.wristR, handL: l.wristL });
-    return { points: p, limbs: l, uncertain: [], turn: { ok: true }, feet: {}, legs: {}, ...o };
-  };
+  const found = (view, mode, o = {}) => ({ ...poseTemplate(view, mode, 600, 1000), uncertain: [], turn: { ok: true }, feet: {}, legs: {}, handOnHip: true, ...o });
   // 範本本身必須通過檢查
-  for (const v of ['front', 'side', 'pelvis']) for (const m of ['stand', 'sit']) assert.equal(poseCheck(v, m, found(v, m)).ok, true, `${v} ${m}`);
-  assert.equal(poseCheck('front', 'stand', null).ok, false);
-  assert.match(poseCheck('front', 'stand', found('front', 'stand', { feet: null })).msg, /退後/);
-  assert.equal(poseCheck('front', 'sit', found('front', 'sit', { feet: null })).ok, true);
-  assert.match(poseCheck('side', 'stand', found('side', 'stand', { turn: { ok: false } })).msg, /側身/);
-  assert.match(poseCheck('front', 'stand', found('pelvis', 'stand')).msg, /下垂/);
-  const down = found('front', 'stand');
-  Object.assign(down.points, { handR: { x: 0, y: 700 }, handL: { x: 0, y: 700 } });
-  assert.match(poseCheck('pelvis', 'stand', down).msg, /叉腰/);
+  for (const v of ['front', 'side']) for (const m of ['guided', 'sit']) assert.equal(poseCheck(v, m, found(v, m)).ok, true, `${v} ${m}`);
+  const t = poseTemplate('side', 'guided', 600, 1000);
+  assert.equal(handAtHip(t.points, t.limbs.elbow, t.limbs.wrist, t.limbs.wrist), true);
+  assert.equal(poseCheck('front', 'guided', null).ok, false);
+  assert.match(poseCheck('front', 'guided', found('front', 'guided', { feet: null })).msg, /退後/);
+  assert.match(poseCheck('side', 'guided', found('side', 'guided', { turn: { ok: false } })).msg, /側身/);
+  assert.match(poseCheck('side', 'guided', found('side', 'guided', { handOnHip: false })).msg, /大腿外側/);
+  const down = found('front', 'guided');
+  Object.assign(down.points, { handR: { x: 0, y: 700 }, handL: { x: 600, y: 700 } });
+  assert.match(poseCheck('front', 'guided', down).msg, /叉腰/);
 });
 test('移動速度以軀幹長為單位', () => {
-  const a = poseTemplate('front', 'stand', 600, 1000).points, torso = a.hipR.y - a.shoulderR.y;
+  const a = poseTemplate('front', 'guided', 600, 1000).points, torso = a.hipR.y - a.shoulderR.y;
   const b = Object.fromEntries(Object.entries(a).map(([k, q]) => [k, { x: q.x + torso, y: q.y }]));
   near(moveSpeed(a, a, 1), 0); near(moveSpeed(a, b, 2), 0.5);
 });

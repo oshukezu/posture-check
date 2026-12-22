@@ -7,11 +7,10 @@ export const POINTS = {
   front: [
     ['earR', '右耳垂'], ['earL', '左耳垂'],
     ['shoulderR', '右肩峰'], ['shoulderL', '左肩峰'],
-    ['hipR', '右髖'], ['hipL', '左髖'],
+    // 髖關節（hipR、hipL）仍存在 points 中供火柴人與動作檢查使用，但不顯示為標點
+    ['handR', '右骨盆上緣（虎口）'], ['handL', '左骨盆上緣（虎口）'],
   ],
-  // 手叉腰加拍：只量骨盆。耳、肩、髖仍存在 points 中供遮蔽與檢查使用，但不顯示為標點
-  pelvis: [['handR', '右髂嵴（虎口）'], ['handL', '左髂嵴（虎口）']],
-  side: [['ear', '耳垂'], ['shoulder', '肩峰'], ['hip', '髖關節'], ['c7', 'C7'], ['knee', '膝'], ['ankle', '踝'], ['toe', '足尖']],
+  side: [['ear', '耳垂'], ['shoulder', '肩峰'], ['hip', '髖部（手掌處）'], ['c7', 'C7'], ['knee', '膝'], ['ankle', '踝'], ['toe', '足尖']],
 };
 
 export const LEGS = ['knee', 'ankle', 'toe'];
@@ -21,9 +20,8 @@ export function defaultPoints(view, w, h) {
   // 以高度推算橫向距離，橫式照片才不會把點拉得過開
   const k = Math.min(1, (h * 0.56) / w);
   const c = (dx, y) => p(0.5 + dx * k, y);
-  if (view === 'pelvis') return { ...defaultPoints('front', w, h), handR: c(-0.13, 0.45), handL: c(0.13, 0.45) };
   return view === 'front'
-    ? { earR: c(-0.07, 0.17), earL: c(0.07, 0.17), shoulderR: c(-0.17, 0.28), shoulderL: c(0.17, 0.28), hipR: c(-0.1, 0.52), hipL: c(0.1, 0.52) }
+    ? { earR: c(-0.07, 0.17), earL: c(0.07, 0.17), shoulderR: c(-0.17, 0.28), shoulderL: c(0.17, 0.28), hipR: c(-0.1, 0.52), hipL: c(0.1, 0.52), handR: c(-0.13, 0.45), handL: c(0.13, 0.45) }
     : { ear: c(0, 0.17), shoulder: c(0, 0.29), hip: c(0, 0.52) };
 }
 
@@ -74,12 +72,19 @@ export function bodySway(p, feet) {
 /** 雙手高度是否像叉腰：垂放時手會低於髖關節。只能排除明顯錯誤，無法確認是否真的貼住髂嵴。 */
 export function handsOnHips(p) {
   const hip = (p.hipR.y + p.hipL.y) / 2, torso = hip - (p.shoulderR.y + p.shoulderL.y) / 2;
-  return [p.handR, p.handL].every((h) => h.y < hip + torso * 0.05 && h.y > hip - torso * 0.6);
+  return [p.handR, p.handL].every((h) => h.y < hip + torso * 0.05 && h.y > hip - torso * 0.6)
+    && Math.abs(p.handL.x - p.handR.x) > Math.abs(p.hipL.x - p.hipR.x); // 排除雙手交握在身前
+}
+/** 側面：手臂接近伸直且手掌在 AI 估計的髖部附近。無法確認是否真的貼住大轉子。 */
+export function handAtHip({ shoulder, hip }, elbow, wrist, hand) {
+  const torso = Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y);
+  return jointAngle(shoulder, elbow, wrist) >= 130 && Math.abs(hand.y - hip.y) < torso * 0.3 && Math.abs(hand.x - hip.x) < torso * 0.25;
 }
 
 /**
  * 火柴人的線段 [起點, 終點, 是否確定] 與頭部圓形。軀幹沿用標點，四肢取自 AI 的 limbs。
- * hipChecked：髖部是否經人員移動過；衣服蓋住時 AI 仍可能給高信心值，所以未移動前一律視為推測。
+ * hipChecked：側面髖部是否以手掌或人員定位過。衣服蓋住時 AI 仍可能給高信心值，所以否則一律視為推測。
+ * 正面軀幹畫到兩手虎口中點，以下的髖關節為推測。
  */
 export function stickFigure(view, p, limbs, { uncertain = [], hipChecked = false } = {}) {
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -99,9 +104,9 @@ export function stickFigure(view, p, limbs, { uncertain = [], hipChecked = false
     chain(p.hip, hipSure('hip'), ['knee', 'ankle']);
     return { lines, head: { ...p.ear, r: dist(p.ear, p.shoulder) * 0.55 } };
   }
-  const neck = mid(p.shoulderR, p.shoulderL), pelvis = mid(p.hipR, p.hipL), head = mid(p.earR, p.earL);
+  const neck = mid(p.shoulderR, p.shoulderL), pelvis = mid(p.hipR, p.hipL), crest = mid(p.handR, p.handL), head = mid(p.earR, p.earL);
   const shoulders = sure('shoulderR') && sure('shoulderL'), hips = hipSure('hipR') && hipSure('hipL');
-  lines.push([head, neck, shoulders && sure('earR') && sure('earL')], [neck, pelvis, shoulders && hips]);
+  lines.push([head, neck, shoulders && sure('earR') && sure('earL')], [neck, crest, shoulders && sure('handR') && sure('handL')], [crest, pelvis, hips]);
   lines.push([p.shoulderR, p.shoulderL, shoulders], [p.hipR, p.hipL, hips]);
   for (const s of ['R', 'L']) {
     chain(p['shoulder' + s], sure('shoulder' + s), ['elbow' + s, 'wrist' + s]);
@@ -121,12 +126,9 @@ export function poseCheck(view, mode, f) {
   if (f.turn?.back) return no('請面向鏡頭');
   if (f.turn && !f.turn.ok) return no(view === 'side' ? '請轉成側身，側面正對鏡頭' : '身體請轉向正面');
   if (f.uncertain.length) return no('身體被遮住或沒有完整入鏡');
-  if (mode === 'stand' && view !== 'pelvis' && !(view === 'front' ? f.feet : f.legs)) return no('請退後，讓頭到腳都入鏡');
-  if (view === 'pelvis') return handsOnHips(p) ? { ok: true, msg: '' } : no('請雙手叉腰，虎口貼住骨盆上緣');
-  if (view === 'front' && mode === 'stand') {
-    const hip = (p.hipR.y + p.hipL.y) / 2, torso = hip - (p.shoulderR.y + p.shoulderL.y) / 2;
-    if ([limbs.wristR, limbs.wristL].some((q) => q.sure && q.y < hip - torso * 0.15)) return no('雙手請自然下垂');
-  }
+  if (mode !== 'sit' && !(view === 'front' ? f.feet : f.legs)) return no('請退後，讓頭到腳都入鏡');
+  if (view === 'front' && !handsOnHips(p)) return no('請雙手叉腰，虎口貼住骨盆上緣');
+  if (view === 'side' && mode !== 'sit' && !f.handOnHip) return no('手自然垂下，手掌貼住大腿外側最凸的骨頭');
   return { ok: true, msg: '' };
 }
 /** 兩次偵測之間肩、髖的平均移動速度，以每秒幾個軀幹長表示。 */
@@ -142,13 +144,13 @@ export function poseTemplate(view, mode, w, h) {
   const sit = mode === 'sit';
   if (view === 'side') return {
     points: { ear: at(0.01, 0.07), shoulder: at(0, 0.18), hip: at(0, 0.48) },
-    limbs: { elbow: at(-0.03, 0.33), wrist: at(0.03, 0.46), knee: sit ? at(0.2, 0.5) : at(0, 0.72), ankle: sit ? at(0.2, 0.74) : at(0, 0.95) },
+    limbs: { elbow: at(-0.03, 0.33), wrist: at(0.01, 0.46), knee: sit ? at(0.2, 0.5) : at(0, 0.72), ankle: sit ? at(0.2, 0.74) : at(0, 0.95) },
   };
-  const points = {}, limbs = {}, akimbo = view === 'pelvis';
+  const points = {}, limbs = {};
   for (const [k, s] of [['R', -1], ['L', 1]]) {
-    Object.assign(points, { ['ear' + k]: at(s * 0.04, 0.07), ['shoulder' + k]: at(s * 0.105, 0.18), ['hip' + k]: at(s * 0.055, 0.48) });
+    Object.assign(points, { ['ear' + k]: at(s * 0.04, 0.07), ['shoulder' + k]: at(s * 0.105, 0.18), ['hip' + k]: at(s * 0.055, 0.48), ['hand' + k]: at(s * 0.085, 0.42) });
     Object.assign(limbs, {
-      ['elbow' + k]: akimbo ? at(s * 0.2, 0.33) : at(s * 0.125, 0.34), ['wrist' + k]: akimbo ? at(s * 0.09, 0.42) : at(s * 0.13, 0.49),
+      ['elbow' + k]: at(s * 0.2, 0.33), ['wrist' + k]: at(s * 0.09, 0.42),
       ['knee' + k]: at(s * (sit ? 0.075 : 0.06), sit ? 0.56 : 0.72), ['ankle' + k]: at(s * (sit ? 0.075 : 0.06), sit ? 0.8 : 0.95),
     });
   }
@@ -161,16 +163,12 @@ const isZero = (v) => Math.abs(v) < 0.05;
 export function metrics(view, p, facing = 1) {
   const m = (key, label, value, direction) => ({ key, label, value: Math.round(value * 10) / 10, text: num(value), direction });
   const higher = (v) => (isZero(v) ? '水平' : v > 0 ? '左側較高' : '右側較高');
-  if (view === 'pelvis') {
-    const c = tilt(p.handR, p.handL);
-    return [m('crest', '骨盆傾斜角（手叉腰）', c, higher(c))];
-  }
   if (view === 'front') {
-    const s = tilt(p.shoulderR, p.shoulderL), h = tilt(p.hipR, p.hipL), e = tilt(p.earR, p.earL);
-    const t = lean(mid(p.hipR, p.hipL), mid(p.shoulderR, p.shoulderL), 1);
+    const s = tilt(p.shoulderR, p.shoulderL), h = tilt(p.handR, p.handL), e = tilt(p.earR, p.earL);
+    const t = lean(mid(p.handR, p.handL), mid(p.shoulderR, p.shoulderL), 1);
     return [
       m('shoulder', '雙肩傾斜角', s, higher(s)),
-      m('hip', '骨盆傾斜角', h, higher(h)),
+      m('crest', '骨盆傾斜角（手叉腰）', h, higher(h)),
       m('head', '頭部側傾角', e, isZero(e) ? '水平' : e > 0 ? '向右側傾' : '向左側傾'),
       m('trunkSide', '軀幹側傾角', t, isZero(t) ? '垂直' : t > 0 ? '向左側傾' : '向右側傾'),
     ];
