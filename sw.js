@@ -1,5 +1,5 @@
 // 程式檔：優先取用伺服器最新版，離線時改用快取。AI 模型檔案大且固定：優先取用快取。
-const CACHE = 'clinic-align-v2';
+const CACHE = 'clinic-align-v3';
 const CORE = ['./', 'index.html', 'css/style.css', 'js/main.js', 'js/geometry.js', 'js/camera.js', 'js/detector.js', 'js/render.js', 'js/db.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {

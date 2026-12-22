@@ -1,7 +1,7 @@
-import { POINTS, defaultPoints, metrics, autoMask, isLevel } from './geometry.js';
+import { POINTS, LEGS, defaultPoints, metrics, metricText, autoMask, isLevel } from './geometry.js';
 import { level, camera, grab, grabStable, loadImage } from './camera.js';
 import { detector } from './detector.js';
-import { drawScene, buildCard, summaryText, conditions, fmtDate, VIEW, MODE } from './render.js';
+import { drawScene, buildCard, summaryText, conditions, fmtDate, turnText, VIEW, MODE } from './render.js';
 import { saveRecord, listRecords, deleteRecord, clearRecords, expiresAt } from './db.js';
 
 const $ = (id) => document.getElementById(id);
@@ -193,12 +193,14 @@ function resetShoot() { shootId++; setBusy(false); overlay(''); }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const option = (name) => document.querySelector(`input[name=${name}]:checked`).value;
 const TURN_SECONDS = 10; // 正面拍完後，留給受檢者轉身的時間
+const RETRY_SECONDS = 5; // 身體偏轉時，留給受檢者轉正的時間
 
-async function capture(seconds) {
+/** first：前一次因身體偏轉而重拍時的影像。只自動重拍一次，最後採用偏轉較小的一張。 */
+async function capture(seconds, first = null) {
   const mine = job, id = ++shootId, alive = () => mine === job && id === shootId;
   setBusy(true);
   const title = `${VIEW[queue[0]]}${queue[0] === 'side' ? '：請側身站定' : '：請保持不動'}`;
-  const label = info.mode === 'sit' ? title.replace('站定', '坐定') : title;
+  const label = first ? `${first.found.turn.back ? '請面向鏡頭' : queue[0] === 'front' ? '身體請再轉向正面' : '身體請再轉向正側面'}，將重拍一次` : info.mode === 'sit' ? title.replace('站定', '坐定') : title;
   for (let n = seconds; n > 0; n--) {
     overlay(n, label);
     if (n <= 3) beep(700, 120);
@@ -211,19 +213,34 @@ async function capture(seconds) {
     overlay('…', '手機未水平，扶正後會自動拍攝');
     await pause(100);
     if (!alive()) return;
-    if (performance.now() > until) { resetShoot(); toast('手機未水平，這次沒有拍攝。請扶正後再試。'); return; }
+    if (performance.now() > until) {
+      if (first) { accept(first, true); toast('重拍時手機未水平，保留前一張。'); return; }
+      resetShoot(); toast('手機未水平，這次沒有拍攝。請扶正後再試。'); return;
+    }
   }
   let got;
   if (option('how') === 'clip') {
     got = await grabStable($('video'), { alive, readLevel, onTick: (t) => overlay(Math.ceil(3 - t * 3), '錄影中，請保持不動') });
     if (!alive()) return;
+    if (!got && first) { accept(first, true); return; }
     if (!got) { resetShoot(); toast('錄影時手機未保持水平，請再試一次。'); return; }
   } else {
     const lv = readLevel();
     got = { canvas: grab($('video')), level: lv };
   }
   beep(1200, 350);
-  accept(got.canvas, got.level, true);
+  // 模型還沒載入完就不等，改在標點頁檢查，以免打斷連拍
+  if (detector.ready) {
+    overlay('…', '正在檢查身體方向');
+    await pause(60);
+    got.found = await detector.detect(got.canvas, queue[0]).catch(() => null);
+    if (!alive()) return;
+    const turn = got.found?.turn;
+    if (!first && turn && !turn.ok) { beep(400, 500); capture(RETRY_SECONDS, got); return; }
+    const score = (g) => (g.found?.turn ? g.found.turn.deg + (g.found.turn.back ? 180 : 0) : Infinity);
+    if (first && score(first) < score(got)) got = first;
+  }
+  accept(got, true);
 }
 $('shoot').onclick = () => { initSound(); capture(+option('delay')); };
 $('cancelShoot').onclick = resetShoot;
@@ -242,16 +259,16 @@ $('file').onchange = async (e) => {
   const mine = job;
   let img;
   try { img = await loadImage(file); } catch { toast('無法讀取這張照片，請改用 JPG 或 PNG'); return; }
-  if (current === 2 && mine === job && queue.length) accept(img, { kind: 'upload' }, false);
+  if (current === 2 && mine === job && queue.length) accept({ canvas: img, level: { kind: 'upload' } }, false);
 };
 /** 收下一張影像。還有視角未拍時留在相機畫面，全部拍完才進入標點。 */
-function accept(canvas, lv, auto) {
+function accept({ canvas, level: lv, found = null }, auto) {
   const view = queue.shift();
   const old = [...todo, ...shots].find((s) => s.view === view);
   if (old) deleteRecord(old.id).catch(() => {}); // 重拍成功後才移除舊影像與已存的報告卡
   todo = todo.filter((s) => s.view !== view); shots = shots.filter((s) => s.view !== view);
   retaking = false;
-  todo.push({ id: uid(), view, canvas, level: lv, takenAt: Date.now(), points: null, facing: 1, mask: null, maskManual: false, source: 'manual', uncertain: [], detected: false, message: '' });
+  todo.push({ id: uid(), view, canvas, level: lv, takenAt: Date.now(), points: null, facing: 1, mask: null, maskManual: false, source: 'manual', uncertain: [], detected: false, found, legs: null, turn: null, message: '' });
   if (queue.length) {
     describeShoot();
     toast(`${VIEW[view]}已完成，接著${auto ? '拍攝' : '選擇'}${VIEW[queue[0]]}`);
@@ -272,6 +289,7 @@ async function enterEdit() {
   $('maskTools').hidden = !info.blur;
   $('peek').checked = false;
   $('editCanvas').width = s.canvas.width; $('editCanvas').height = s.canvas.height;
+  $('turnNotice').textContent = '';
   selected = POINTS[s.view][0][0];
   $('handles').replaceChildren(); $('pointChips').replaceChildren(); // 清掉前一個視角的標點
   if (!s.points) { s.points = defaultPoints(s.view, s.canvas.width, s.canvas.height); updateMask(); }
@@ -284,9 +302,10 @@ async function enterEdit() {
     await new Promise((r) => setTimeout(r, 60)); // 讓畫面先更新
     const fail = (why) => { s.message = `${why}，請逐一移動每個標點到正確位置，並確認臉部已遮蔽。`; s.uncertain = Object.keys(s.points); };
     try {
-      const r = await detector.detect(s.canvas, s.view);
+      const r = s.found ?? (await detector.detect(s.canvas, s.view));
+      s.found = null;
       if (r) {
-        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain;
+        s.points = r.points; s.facing = r.facing; s.source = 'ai'; s.uncertain = r.uncertain; s.legs = r.legs; s.turn = r.turn;
         s.message = (r.people > 1 ? '畫面中有多人，請確認標到正確的受檢者，並注意其他人的臉不會被遮蔽。' : '')
           + (r.uncertain.length ? '部分標點看不清楚，請優先確認標示「待確認」的點。' : '請確認每個標點的位置。');
       } else fail('AI 找不到受檢者');
@@ -302,6 +321,7 @@ async function enterEdit() {
   $('handles').hidden = false;
   $('confirmPoints').disabled = false;
   status($('aiStatus'), s.message, s.source === 'manual' ? 'bad' : '');
+  $('turnNotice').textContent = s.turn && !s.turn.ok ? `${turnText(s)}。斜拍會讓角度失真，建議重新拍攝。` : '';
   buildHandles();
   paint();
 }
@@ -388,6 +408,7 @@ function paint() {
     el('div', {}, el('dt', { textContent: m.label }), el('dd', { textContent: m.text }, el('small', { textContent: m.direction })))));
   $('faceDir').textContent = `面向：${shot.facing > 0 ? '右' : '左'}（切換）`;
   $('toggleC7').textContent = shot.points.c7 ? '移除 C7' : '加入 C7 標點';
+  $('toggleLegs').textContent = shot.points.knee ? '移除髖膝踝角度' : '加入髖膝踝角度（需全身入鏡）';
   $('maskSize').value = (shot.mask.r / Math.max(w, h)) * 100;
 }
 $('pad').onclick = (e) => { const d = e.target.dataset.nudge; if (d) nudge(selected, d.split(',').map(Number)); };
@@ -402,6 +423,24 @@ $('toggleC7').onclick = () => {
     shot.uncertain = [...shot.uncertain, 'c7']; // 預設位置只是起點，必須由人員標定
     toast('C7 需自行標定，請拖曳到頸後下方最突出的骨突');
   }
+  buildHandles(); paint();
+};
+$('toggleLegs').onclick = () => {
+  const p = shot.points, { width: w, height: h } = shot.canvas;
+  if (p.knee) {
+    LEGS.forEach((k) => delete p[k]);
+    shot.uncertain = shot.uncertain.filter((k) => !LEGS.includes(k));
+    if (LEGS.includes(selected)) selected = 'hip';
+  } else if (shot.legs) {
+    LEGS.forEach((k) => { p[k] = { ...shot.legs.points[k] }; });
+    shot.uncertain = [...shot.uncertain, ...shot.legs.uncertain];
+    selected = 'knee';
+  } else if (shot.source === 'manual') {
+    const at = (dx, y) => ({ x: clamp(p.hip.x + shot.facing * dx * h, w), y: clamp(y * h, h) });
+    Object.assign(p, info.mode === 'sit' ? { knee: at(0.2, 0.55), ankle: at(0.2, 0.8), toe: at(0.28, 0.83) } : { knee: at(0, 0.7), ankle: at(0, 0.88), toe: at(0.07, 0.91) });
+    shot.uncertain = [...shot.uncertain, ...LEGS]; // 預設位置只是起點，必須由人員標定
+    selected = 'knee';
+  } else { toast('膝、踝或足尖沒有完整入鏡，無法計算。請退後一些重新拍攝。'); return; }
   buildHandles(); paint();
 };
 $('maskSize').oninput = (e) => { shot.mask.r = (+e.target.value / 100) * Math.max(shot.canvas.width, shot.canvas.height); shot.maskManual = true; paint(); };
@@ -448,7 +487,7 @@ async function enterReport() {
     const url = URL.createObjectURL(card);
     urls.push(url);
     $('cards').append(el('article', {},
-      el('img', { src: url, alt: `${VIEW[s.view]}報告卡：${rec.metrics.map((m) => `${m.label} ${m.text} ${m.direction}`).join('，')}` }),
+      el('img', { src: url, alt: `${VIEW[s.view]}報告卡：${rec.metrics.map((m) => `${m.label} ${metricText(m)}`).join('，')}` }),
       el('div', { className: 'row' }, ...fileButtons(rec, url), el('button', { type: 'button', className: 'secondary', textContent: '修改標點', onclick: () => { shot = s; go(3); } }))));
   }
   if (saved) status($('saveStatus'), '已存到這台裝置，保留 30 天。', 'ok');
@@ -510,7 +549,7 @@ function renderHistory() {
     return el('li', {},
       el('h3', { textContent: `${r.subject || '未填代號'}・${MODE[r.mode]}・${VIEW[r.view]}` }),
       el('p', { textContent: `${fmtDate(r.createdAt)}，${new Date(expiresAt(r)).toLocaleDateString('zh-TW')} 後刪除` }),
-      el('p', { textContent: r.metrics.map((m) => `${m.label} ${m.text}${m.key === 'cva' ? '' : ` ${m.direction}`}`).join('；') }),
+      el('p', { textContent: r.metrics.map((m) => `${m.label} ${metricText(m)}`).join('；') }),
       el('div', { className: 'row' },
         el('label', { className: 'check' }, box, el('span', { textContent: '比較' })),
         ...fileButtons(r, url, 'secondary'),
@@ -527,7 +566,7 @@ function renderHistory() {
     return;
   }
   const tr = (tag, cells) => el('tr', {}, ...cells.map((c, i) => el(i ? tag : 'th', { textContent: c })));
-  const cell = (m) => (m ? `${m.text}${m.key === 'cva' ? '' : ` ${m.direction}`}` : '–');
+  const cell = (m) => (m ? metricText(m) : '–');
   const keys = [...new Map([...a.metrics, ...b.metrics].map((m) => [m.key, m.label]))];
   $('compare').replaceChildren(
     el('h3', { textContent: `${a.subject}・${VIEW[a.view]}比較` }),

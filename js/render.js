@@ -1,4 +1,4 @@
-import { metrics, POINTS } from './geometry.js';
+import { metrics, POINTS, LEGS } from './geometry.js';
 
 const FONT = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif';
 const INK = '#14272b', MUTED = '#54686c', ACCENT = '#0b6e69', LINE = '#ffd23f', PLUMB = '#38e1d3';
@@ -57,6 +57,8 @@ export function drawScene(ctx, shot, { blur, dots = true }) {
     seg(p.shoulder, { x: p.shoulder.x, y: Math.min(p.ear.y, p.shoulder.y) - 40 * u }, PLUMB, 1.5, [6, 6]);
     seg(p.hip, p.shoulder, LINE, 3.5);
     seg(p.shoulder, p.ear, LINE, 3.5);
+    const legs = LEGS.every((k) => p[k]);
+    if (legs) { seg(p.hip, p.knee, LINE, 3.5); seg(p.knee, p.ankle, LINE, 3.5); seg(p.ankle, p.toe, LINE, 3.5); }
     if (p.c7) {
       seg(p.c7, { x: p.ear.x + shot.facing * 30 * u, y: p.c7.y }, PLUMB, 1.5, [6, 6]);
       seg(p.c7, p.ear, '#ff9d5c', 3);
@@ -66,6 +68,21 @@ export function drawScene(ctx, shot, { blur, dots = true }) {
     ctx.beginPath(); ctx.arc(p[k].x, p[k].y, 7 * u, 0, Math.PI * 2);
     ctx.fillStyle = k === 'c7' ? '#ff9d5c' : LINE; ctx.fill();
     ctx.lineWidth = 2.5 * u; ctx.strokeStyle = INK; ctx.stroke();
+  }
+  if (view === 'side') drawJointLabels(ctx, shot);
+}
+
+/** 在關節旁標出角度，放在身體後側以免蓋住肢體。 */
+function drawJointLabels(ctx, { canvas: img, points: p, view, facing }) {
+  const u = Math.max(img.width, img.height) / 1000, at = { hipJoint: p.hip, kneeJoint: p.knee, ankleJoint: p.ankle };
+  ctx.font = `700 ${24 * u}px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  for (const m of metrics(view, p, facing).filter((i) => i.leg)) {
+    const s = `${m.leg} ${Math.round(m.value)}°`, w = ctx.measureText(s).width + 16 * u, h = 34 * u, q = at[m.key], gap = 22 * u;
+    let x = facing > 0 ? q.x - gap - w : q.x + gap;
+    if (x < 0) x = q.x + gap; else if (x + w > img.width) x = q.x - gap - w;
+    ctx.fillStyle = 'rgba(12,26,28,.82)'; ctx.fillRect(x, q.y - h / 2, w, h);
+    ctx.fillStyle = '#fff'; ctx.fillText(s, x + 8 * u, q.y);
   }
 }
 
@@ -77,12 +94,20 @@ export function levelText(l) {
   const v = `俯仰 ${signed(l.pitch)}／側傾 ${signed(l.roll)}`;
   return l.ok ? `已校準（${v}）` : `拍攝時超出 ±2°（${v}）`;
 }
+/** 角度取 5° 為單位，避免讓粗估值看起來很精確。 */
+export function turnText(shot) {
+  const t = shot.turn, want = shot.view === 'front' ? '正對' : '正側對';
+  if (!t) return '未評估';
+  if (t.back) return '可能背對鏡頭（AI 粗估）';
+  return t.ok ? `大致${want}鏡頭（AI 粗估）` : `可能偏離${want}約 ${Math.round(t.deg / 5) * 5}°（AI 粗估）`;
+}
 export function conditions(shot, info) {
   return [
     ['受檢者代號', info.subject || '未填'],
     [shot.level.kind === 'upload' ? '匯入時間' : '拍攝時間', fmtDate(shot.takenAt)],
     ['模式／視角', `${MODE[info.mode]}／${VIEW[shot.view]}`],
     ['水平校準', levelText(shot.level)],
+    ['身體方向', turnText(shot)],
     ['標點方式', { ai: 'AI 標點，人員確認', adjusted: 'AI 標點，人工調整', manual: '人工標點' }[shot.source]],
     ['臉部遮蔽', info.blur ? '是' : '否'],
     ...(info.note ? [['備註', info.note]] : []),
@@ -91,7 +116,7 @@ export function conditions(shot, info) {
 export function summaryText(shots, info) {
   return shots.map((s) => [
     `【姿勢量測｜${MODE[info.mode]}・${VIEW[s.view]}】`,
-    ...metrics(s.view, s.points, s.facing).map((m) => `${m.label}：${m.text}（${m.direction}）`),
+    ...metrics(s.view, s.points, s.facing).map((m) => `${m.label}：${m.direction ? `${m.text}（${m.direction}）` : m.text}`),
     ...conditions(s, info).filter(([k]) => k !== '模式／視角').map(([k, v]) => `${k}：${v}`),
   ].join('\n')).join('\n\n') + '\n\n僅供參考，非醫療診斷。左右以受檢者為準。';
 }
@@ -123,7 +148,8 @@ export function buildCard(shot, info) {
   text(tag, W - P - tw + 28, 66, 40, '#fff', 700);
 
   const drawMetrics = (x, y, w) => {
-    for (const m of metrics(shot.view, shot.points, shot.facing)) {
+    const all = metrics(shot.view, shot.points, shot.facing);
+    for (const m of all.filter((i) => !i.leg)) {
       text(m.label, x, y, 34, MUTED);
       text(m.text, x, y + 42, 84, INK, 700);
       const vw = ctx.measureText(m.text).width;
@@ -133,6 +159,13 @@ export function buildCard(shot, info) {
       ctx.fillStyle = '#d5dedf'; ctx.fillRect(x, y - 10, w, 2);
       y += 18;
     }
+    const legs = all.filter((i) => i.leg), col = w / 3;
+    legs.forEach((m, i) => {
+      text(m.label, x + col * i, y, 27, MUTED);
+      text(m.text, x + col * i, y + 38, 46, INK, 700);
+      text(m.direction, x + col * i, y + 94, 27, ACCENT, 700);
+    });
+    if (legs.length) { ctx.fillStyle = '#d5dedf'; ctx.fillRect(x, y + 138, w, 2); y += 156; }
     return y;
   };
   const drawConditions = (x, y, w) => {

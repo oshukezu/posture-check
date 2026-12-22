@@ -89,6 +89,9 @@ summary{cursor:pointer;padding:10px 0}
 .metrics small{font-size:15px}
 .tools{margin-bottom:var(--gap)}
 #sideTools{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#toggleLegs{grid-column:1/-1}
+.notice{background:#fff3d6;border:2px solid #b87900;border-radius:10px;padding:12px 14px;font-weight:700}
+.notice:empty{display:none}
 #sideTools button{font-size:16px;padding:8px}
 .label{font-size:16px;color:var(--muted);margin-bottom:8px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
