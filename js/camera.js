@@ -44,6 +44,16 @@ export const camera = {
     this.stream = stream;
     return true;
   },
+  /** 瀏覽器記錄的相機權限：granted、prompt、denied；無法查詢時為 null。 */
+  async permission() {
+    try { return await navigator.permissions.query({ name: 'camera' }); } catch { return null; }
+  },
+  /** 影像需順時針轉回的角度。前鏡頭與螢幕方向相反，所以正負相反。 */
+  uprightAngle(lv) {
+    if (lv?.kind !== 'sensor') return 0;
+    const facing = this.stream?.getVideoTracks()[0]?.getSettings?.().facingMode ?? this.facing;
+    return facing === 'user' ? -lv.roll : lv.roll;
+  },
   stop() {
     this.ticket++;
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -59,7 +69,16 @@ export function toCanvas(src, w, h) {
   c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
   return c;
 }
-export const grab = (video) => toCanvas(video, video.videoWidth, video.videoHeight);
+/** 擷取影格，並以水平儀讀數修正手機的左右傾斜。角度都在 2° 內，轉動後的空角以原影像填補，不裁切身體。 */
+export function grab(video, lv) {
+  const c = toCanvas(video, video.videoWidth, video.videoHeight), a = camera.uprightAngle(lv);
+  if (!a) return c;
+  const out = toCanvas(c, c.width, c.height), x = out.getContext('2d');
+  x.translate(c.width / 2, c.height / 2); x.rotate((a * Math.PI) / 180); x.translate(-c.width / 2, -c.height / 2);
+  x.drawImage(c, 0, 0);
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  return out;
+}
 
 /** 觀察 3 秒，於中段的水平影格中挑出前後變化最小者；沒有水平影格則回傳 null。不錄製或保存影片。 */
 export async function grabStable(video, { onTick, alive, readLevel }) {
@@ -79,7 +98,7 @@ export async function grabStable(video, { onTick, alive, readLevel }) {
       let diff = 0;
       for (let i = 0; i < d.length; i += 4) diff += Math.abs(d[i] - prev[i]) + Math.abs(d[i + 1] - prev[i + 1]);
       const lv = readLevel();
-      if (lv && (!best || diff < best.diff)) best = { diff, canvas: grab(video), level: lv };
+      if (lv && (!best || diff < best.diff)) best = { diff, canvas: grab(video, lv), level: lv };
     }
     prev = d;
     await new Promise((r) => setTimeout(r, 100));

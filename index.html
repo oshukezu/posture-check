@@ -49,7 +49,7 @@
       </details>
       <p class="error" id="setupError" role="alert"></p>
       <button class="primary" type="submit" id="startBtn">開始拍攝</button>
-      <p class="fine" id="permNote">按下後，請允許使用動作感測器與相機。</p>
+      <p class="fine" id="permHint"></p>
     </form>
     <p class="fine">影像只在這台裝置上處理。報告卡與數值會存在這個瀏覽器 30 天，原始照片不保存。</p>
     <details class="fine"><summary>使用範圍與免責聲明</summary>
@@ -68,7 +68,7 @@
       <span class="chip" id="liveLevel"></span>
       <div class="gauge" id="gauge" aria-hidden="true" hidden><i class="target"></i><i class="bubble" id="bubble"></i></div>
       <div class="count" id="count" role="status"></div>
-      <p class="cam-msg" id="camMsg" role="alert"></p>
+      <div class="cam-msg" id="camBox" hidden><p id="camMsg" role="alert"></p><button type="button" class="primary" id="camRetry" hidden></button></div>
     </div>
     <label class="check" id="manualBox" hidden><input type="checkbox" id="manualLevel"><span>讀不到水平儀。已確認裝置固定且水平</span></label>
     <div class="shoot-row">

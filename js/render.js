@@ -108,12 +108,10 @@ function drawJointLabels(ctx, { canvas: img, points: p, view, facing }) {
 }
 
 export const fmtDate = (t) => new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-const signed = (v) => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)}°`;
 export function levelText(l) {
   if (l.kind === 'upload') return '上傳照片，未確認水平';
   if (l.kind === 'manual') return '人工確認已水平';
-  const v = `俯仰 ${signed(l.pitch)}／側傾 ${signed(l.roll)}`;
-  return l.ok ? `已校準（${v}）` : `拍攝時超出 ±2°（${v}）`;
+  return '已校準';
 }
 /** 角度取 5° 為單位，避免讓粗估值看起來很精確。 */
 export function turnText(shot) {
