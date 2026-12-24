@@ -69,11 +69,12 @@ summary{cursor:pointer;padding:10px 0}
 .chip{position:absolute;left:8px;top:8px;max-width:62%;background:#1b1524d9;color:#fff;padding:6px 12px;border-radius:6px;font-size:18px;font-weight:700}
 .pose-msg{position:absolute;left:8px;right:8px;bottom:8px;margin:0;padding:8px 12px;border-radius:6px;background:#1b1524d9;color:#fff;font-size:20px;font-weight:700;text-align:center}
 .pose-msg.ok{background:#0d6a37}
-.chip:empty,.pose-msg:empty,.count:empty,.cam-msg:empty{display:none}
+.chip:empty,.pose-msg:empty,.count:empty,#permHint:empty{display:none}
 .chip.ok{background:#0d6a37}.chip.bad{background:#a12c19}
 .count{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;background:#0003;text-shadow:0 1px 10px #000,0 0 3px #000}
 .count strong{font-size:min(34vw,170px);line-height:1.1}.count span{font-size:24px;font-weight:700;padding:0 16px}
-.cam-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;margin:0;color:#fff;background:#1b1524}
+.cam-msg p{margin:0;white-space:pre-line}
+.cam-msg{position:absolute;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:24px;margin:0;color:#fff;background:#1b1524}
 /* 相機畫面與拍攝按鈕要能同時顯示，不必捲動 */
 #camStage{--max-h:max(260px,calc(100svh - 180px))}
 #s2>.wide,#s2 .check{margin-top:12px;margin-bottom:0}

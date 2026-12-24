@@ -142,6 +142,28 @@ function describeShoot() {
   const how = option('delay') === 'auto' ? '自動拍攝' : '拍攝';
   $('shoot').textContent = queue.length > 1 ? `開始${how}（正面→側面）` : `${how}${VIEW[view]}`;
 }
+function camMessage(text, retry = '') {
+  $('camMsg').textContent = text;
+  $('camBox').hidden = !text;
+  $('camRetry').hidden = !retry;
+  $('camRetry').textContent = retry;
+}
+// 網頁無法代替使用者授權，也無法要求瀏覽器記住；只能再問一次，並說明去哪裡設成「允許」
+const UA = navigator.userAgent, IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const PERMIT = IOS && /CriOS|FxiOS|EdgiOS/.test(UA) ? '到 iPhone「設定」→ 找到這個瀏覽器 → 開啟「相機」'
+  : IOS ? '點網址列的選單圖示 →「網站設定」→「相機」選「允許」'
+  : '點網址列左側的圖示 →「權限」或「網站設定」→「相機」選「允許」';
+async function showPermission() {
+  const p = await camera.permission();
+  const paint = () => {
+    const s = p?.state;
+    $('permHint').textContent = s === 'granted' ? (level.needsPermission && !level.listening ? '相機已允許。按下後，請再允許使用動作感測器。' : '')
+      : s === 'denied' ? `相機目前被封鎖。請${PERMIT}，再重新整理。`
+      : `按下後，請選「允許」使用相機與動作感測器。想以後不再詢問相機：${PERMIT}。`;
+  };
+  paint();
+  if (p) p.onchange = () => { paint(); if (p.state === 'granted' && current === 2 && !camReady && !$('camRetry').hidden) enterCamera(); };
+}
 async function enterCamera() {
   const mine = job;
   enteredAt = performance.now();
@@ -150,7 +172,7 @@ async function enterCamera() {
   $('shoot').disabled = true;
   describeShoot();
   poseMsg('');
-  $('camMsg').textContent = '正在開啟相機…';
+  camMessage('正在開啟相機…');
   try {
     if (camError) { const e = camError; camError = null; throw e; }
     if (!(await camera.open()) || mine !== job) return;
@@ -158,17 +180,23 @@ async function enterCamera() {
     if (v.srcObject !== camera.stream) v.srcObject = camera.stream;
     await v.play();
     if (mine !== job) return;
-    $('camMsg').textContent = '';
+    camMessage('');
     camReady = true;
     liveLoop(mine);
   } catch (e) {
     if (mine !== job) return;
-    $('camMsg').textContent = e.message === 'insecure' ? '這個網址無法使用相機，請改用 HTTPS 網址開啟，或選擇現有照片。'
-      : e.name === 'NotAllowedError' ? '尚未允許使用相機。請在瀏覽器的網站設定中允許相機後重新整理，或選擇現有照片。'
-      : e.name === 'NotFoundError' ? '找不到相機，請選擇現有照片。'
-      : '無法開啟相機。請關閉其他使用相機的程式後再試，或選擇現有照片。';
+    if (e.message === 'insecure') camMessage('這個網址無法使用相機，請改用 HTTPS 網址開啟，或選擇照片。');
+    else if (e.name === 'NotAllowedError') camMessage(`需要相機權限才能拍攝。請按下方按鈕，並選「允許」。\n\n如果沒有跳出詢問：${PERMIT}，再重新整理。`, '允許使用相機');
+    else if (e.name === 'NotFoundError') camMessage('找不到相機，請選擇照片。');
+    else camMessage('無法開啟相機。請關閉其他使用相機的程式後再試，或選擇照片。', '重新開啟相機');
   }
 }
+$('camRetry').onclick = async () => {
+  $('camRetry').disabled = true;
+  await level.start().catch(() => false); // iOS 規定必須由點擊直接觸發，所以排在最前面
+  $('camRetry').disabled = false;
+  if (current === 2 && !camReady) enterCamera();
+};
 const fitVideo = () => { const v = $('video'); if (v.videoWidth) $('camStage').style.setProperty('--ar', v.videoWidth / v.videoHeight); };
 $('video').onloadedmetadata = fitVideo;
 $('video').onresize = fitVideo;
@@ -307,7 +335,7 @@ async function capture(when, first = null) {
     if (!got) { resetShoot(); toast('錄影時手機未保持水平，請再試一次。'); return; }
   } else {
     const lv = readLevel();
-    got = { canvas: grab($('video')), level: lv };
+    got = { canvas: grab($('video'), lv), level: lv };
   }
   beep(1200, 350);
   // 模型還沒載入完就不等，改在標點頁檢查，以免打斷連拍
@@ -685,4 +713,5 @@ document.addEventListener('visibilitychange', () => {
 });
 listRecords().catch(() => {}); // 開啟時清除過期紀錄
 go(1);
+showPermission();
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
